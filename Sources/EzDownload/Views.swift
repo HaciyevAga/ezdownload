@@ -180,9 +180,12 @@ struct RowView: View {
             case .done(_, let note):
                 Text(note ?? "Done").font(.caption).foregroundStyle(.secondary)
             case .failed(let error):
-                Text(error.message(login: login, usedLogin: item.useLogin)).font(.caption).foregroundStyle(.warning).fixedSize(horizontal: false, vertical: true)
+                if error == .loginBlocked, let login {
+                    AllowLoginView(browser: login, lastStep: "Come back and press Retry.") { retry(true) }
+                } else {
+                    Text(error.message(login: login, usedLogin: item.useLogin)).font(.caption).foregroundStyle(.warning).fixedSize(horizontal: false, vertical: true)
+                }
                 HStack {
-                    if error == .loginBlocked, let login { PrivacySettingsButton(browser: login) }
                     Button("Retry") { retry(item.useLogin) }
                     if error == .needsLogin, !item.useLogin {
                         if login == nil { Button("Choose a browser", action: openSettings) } else { Button("Retry with my login") { retry(true) } }
@@ -207,7 +210,7 @@ extension DownloadError {
         case .blocked: "The site refused this download. Try again later."
         case .live: "Live streams can't be downloaded."
         case .loginUnreadable: "There's no \(browser) login on this Mac. Choose another browser in Settings."
-        case .loginBlocked: login?.steps(last: "Come back and press Retry.") ?? "macOS is blocking the login. Choose a browser in Settings."
+        case .loginBlocked: "macOS is blocking the login. Choose a browser in Settings."
         case .other(let text): text
         }
     }
@@ -217,25 +220,53 @@ extension Browser {
     var name: String { rawValue.capitalized }
 
     func steps(last: String) -> String {
-        let allow = self == .safari ? "Turn on EzDownload." : "Click EzDownload, then turn on \(name)."
-        return """
-            macOS is blocking EzDownload from your \(name) login. To allow it:
-            1. Press Open System Settings.
-            2. \(allow) Already on? Turn it off and on.
-            3. \(last)
-            """
+        let allow = self == .safari
+            ? ["Turn on EzDownload. Already on? Turn it off and on."]
+            : ["Find EzDownload in the list, not \(name). Click the arrow beside it.", "Turn on \(name). Already on? Turn it off and on."]
+        let steps = ["Press Open System Settings."] + allow + [last]
+        return steps.enumerated().map { "\($0 + 1). \($1)" }.joined(separator: "\n")
     }
 }
 
-/// Opens the page where macOS lets the user allow this. Safari is only covered by Full Disk Access.
-struct PrivacySettingsButton: View {
+/// Lets the user allow EzDownload to read the browser's login. Choosing the folder in an open panel counts
+/// as permission for macOS. System Settings is the way out if that is not enough.
+struct AllowLoginView: View {
     let browser: Browser
+    let lastStep: String
+    let allowed: () -> Void
+    @AppStorage("needsSystemSettings") private var needsSystemSettings = false
 
     var body: some View {
-        Button("Open System Settings") {
-            let page = browser == .safari ? "Privacy_AllFiles" : "Privacy_FilesAndFolders"
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(page)")!)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("macOS is blocking EzDownload from your \(browser.name) login. " + (needsSystemSettings
+                ? "To allow it:\n" + browser.steps(last: lastStep)
+                : "Press the button, then press Allow in the window that opens."))
+                .font(.caption).foregroundStyle(.warning).fixedSize(horizontal: false, vertical: true)
+            if needsSystemSettings {
+                Button("Open System Settings", action: openSystemSettings)
+            } else {
+                Button("Allow \(browser.name) login…", action: choose)
+            }
         }
+        .controlSize(.small)
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.directoryURL = browser.folder(home: .homeDirectory)
+        panel.message = "Press Allow to let EzDownload use your \(browser.name) login for private posts."
+        panel.prompt = "Allow"
+        NSApp.activate()
+        guard panel.runModal() == .OK else { return }
+        if browser.access() == .blocked { needsSystemSettings = true } else { allowed() }
+    }
+
+    private func openSystemSettings() {
+        // Safari is only covered by Full Disk Access.
+        let page = browser == .safari ? "Privacy_AllFiles" : "Privacy_FilesAndFolders"
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(page)")!)
     }
 }
 
@@ -287,8 +318,7 @@ struct SettingsView: View {
                 case .missing:
                     warning("There's no \(browser.name) login on this Mac. Choose another browser.")
                 case .blocked:
-                    warning(browser.steps(last: "Come back here to see if it worked."))
-                    PrivacySettingsButton(browser: browser).controlSize(.small)
+                    AllowLoginView(browser: browser, lastStep: "Come back here to see if it worked.", allowed: checkAccess)
                 }
                 note(Self.advice(for: browser))
             }

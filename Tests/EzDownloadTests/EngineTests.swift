@@ -112,8 +112,11 @@ private let instagram = link("https://www.instagram.com/reel/abc")
     }
 
     @Test func messagesSayWhatToDoNext() {
-        let steps = DownloadError.loginBlocked.message(login: .firefox)
-        #expect(steps.contains("Open System Settings") && steps.contains("turn on Firefox") && steps.contains("Retry"))
+        // The switch is hidden until the arrow is clicked, and Firefox has a row of its own in the same list.
+        let steps = Browser.firefox.steps(last: "Press Retry.")
+        #expect(steps.contains("2. Find EzDownload in the list, not Firefox. Click the arrow beside it."))
+        #expect(steps.contains("3. Turn on Firefox.") && steps.hasSuffix("4. Press Retry."))
+        #expect(Browser.safari.steps(last: "Press Retry.").hasSuffix("3. Press Retry."))
         let first = DownloadError.needsLogin.message(login: .firefox), second = DownloadError.needsLogin.message(login: .firefox, usedLogin: true)
         #expect(first != second && second.contains("Firefox"))
     }

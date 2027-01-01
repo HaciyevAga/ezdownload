@@ -9,7 +9,7 @@ enum Browser: String, CaseIterable, Sendable {
     /// Where the browser keeps its logins.
     func folder(home: URL) -> URL {
         let path = switch self {
-        case .firefox: "Library/Application Support/Firefox/Profiles"
+        case .firefox: "Library/Application Support/Firefox"
         case .chrome: "Library/Application Support/Google/Chrome"
         case .safari: "Library/Containers/com.apple.Safari/Data/Library/Cookies"
         }
