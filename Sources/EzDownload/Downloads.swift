@@ -22,7 +22,7 @@ extension Engine: Downloading {}
         let link: VideoLink
         var title: String?
         var state = State.waiting
-        fileprivate var useLogin = false
+        fileprivate(set) var useLogin = false
 
         var isRunning: Bool { if case .running = state { true } else { false } }
         var isPending: Bool { isRunning || state == .waiting }

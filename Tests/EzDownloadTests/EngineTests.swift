@@ -86,6 +86,39 @@ private let instagram = link("https://www.instagram.com/reel/abc")
     }
 }
 
+/// macOS 27 blocks browser folders without asking, and yt-dlp reports that as "could not find".
+@Suite struct LoginTests {
+    private func home(_ browser: Browser, permissions: Int) throws -> URL {
+        let home = try temporaryFolder(), folder = browser.folder(home: home)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: folder.path)
+        return home
+    }
+
+    @Test(arguments: Browser.allCases) func tellsBlockedFromMissing(browser: Browser) throws {
+        #expect(browser.access(home: try home(browser, permissions: 0o700)) == .allowed)
+        #expect(browser.access(home: try home(browser, permissions: 0)) == .blocked)
+        #expect(browser.access(home: try temporaryFolder()) == .missing)
+    }
+
+    @Test(arguments: [(0, DownloadError.loginBlocked), (0o700, .loginUnreadable)])
+    func aBlockedLoginHasItsOwnError(permissions: Int, expected: DownloadError) async throws {
+        let root = try temporaryFolder()
+        try makeScript("echo \"ERROR: could not find firefox cookies database in 'x'\" >&2; exit 1", in: root.appending(path: "2026.01.01"))
+        let engine = Engine(root: root, qjs: nil, home: try home(.firefox, permissions: permissions))
+        await #expect(throws: expected) {
+            try await engine.download(instagram, options: Options(login: .firefox), into: try temporaryFolder()) { _ in }
+        }
+    }
+
+    @Test func messagesSayWhatToDoNext() {
+        let steps = DownloadError.loginBlocked.message(login: .firefox)
+        #expect(steps.contains("Open System Settings") && steps.contains("turn on Firefox") && steps.contains("Retry"))
+        let first = DownloadError.needsLogin.message(login: .firefox), second = DownloadError.needsLogin.message(login: .firefox, usedLogin: true)
+        #expect(first != second && second.contains("Firefox"))
+    }
+}
+
 @Suite struct InstallTests {
     /// A zip shaped like yt-dlp's release, holding a script that prints `prints` as its version.
     private func release(_ version: String, prints: String, sha256: String? = nil) throws -> Release {

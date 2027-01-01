@@ -39,8 +39,12 @@ Choose a browser in Settings. When a post needs a login, press **Retry with my l
 
 Sites can ban accounts used this way, for a while or for good. Use it sparingly, or with a second account. yt-dlp reads the login on your Mac, and EzDownload never stores it.
 
-- Chrome: macOS asks for your Mac password.
-- Safari: EzDownload needs Full Disk Access in System Settings.
+**On macOS 27 and later, macOS blocks this until you allow it, and it does not ask.** EzDownload shows these steps when they are needed:
+
+- Firefox or Chrome: open System Settings, go to Privacy & Security, then Files & Folders. Click EzDownload and turn on your browser.
+- Safari, on every macOS version: open System Settings, go to Privacy & Security, then Full Disk Access. Turn on EzDownload.
+
+After an update you may need to turn it off and on again. Chrome also asks for your Mac password.
 
 ## Not included
 

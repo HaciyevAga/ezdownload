@@ -61,7 +61,7 @@ struct DownloadsView: View {
                 ScrollView {
                     VStack(spacing: 10) {
                         ForEach(downloads.listed) { item in
-                            RowView(item: item, login: Browser(rawValue: login),
+                            RowView(item: item, login: Browser(rawValue: login), openSettings: openSettings,
                                     cancel: { downloads.cancel(item.id) },
                                     retry: { downloads.retry(item.id, useLogin: $0) })
                         }
@@ -157,6 +157,7 @@ struct SetupView: View {
 struct RowView: View {
     let item: Downloads.Item
     let login: Browser?
+    let openSettings: () -> Void
     let cancel: () -> Void
     let retry: (_ useLogin: Bool) -> Void
 
@@ -179,10 +180,13 @@ struct RowView: View {
             case .done(_, let note):
                 Text(note ?? "Done").font(.caption).foregroundStyle(.secondary)
             case .failed(let error):
-                Text(error.message(login: login)).font(.caption).foregroundStyle(.warning).fixedSize(horizontal: false, vertical: true)
+                Text(error.message(login: login, usedLogin: item.useLogin)).font(.caption).foregroundStyle(.warning).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    Button("Retry") { retry(false) }
-                    if error == .needsLogin, login != nil { Button("Retry with my login") { retry(true) } }
+                    if error == .loginBlocked, let login { PrivacySettingsButton(browser: login) }
+                    Button("Retry") { retry(item.useLogin) }
+                    if error == .needsLogin, !item.useLogin {
+                        if login == nil { Button("Choose a browser", action: openSettings) } else { Button("Retry with my login") { retry(true) } }
+                    }
                 }
                 .controlSize(.small)
             }
@@ -192,16 +196,45 @@ struct RowView: View {
 }
 
 extension DownloadError {
-    func message(login: Browser?) -> String {
-        switch self {
+    func message(login: Browser?, usedLogin: Bool = false) -> String {
+        let browser = login?.name ?? "your browser"
+        return switch self {
         case .offline: "No internet connection."
-        case .needsLogin where login == nil: "This post needs a login. Choose a browser in Settings to use yours."
+        case .needsLogin where login == nil: "This post needs a login. Choose the browser where you are logged in."
+        case .needsLogin where usedLogin: "Your \(browser) login can't open this post. Open the post in \(browser) to check that you are logged in and can see it."
         case .needsLogin: "This post needs a login."
         case .noVideo: "There's no video in this post."
         case .blocked: "The site refused this download. Try again later."
         case .live: "Live streams can't be downloaded."
-        case .loginUnreadable: "Couldn't read the login from \(login?.rawValue.capitalized ?? "your browser"). Check the note in Settings."
+        case .loginUnreadable: "There's no \(browser) login on this Mac. Choose another browser in Settings."
+        case .loginBlocked: login?.steps(last: "Come back and press Retry.") ?? "macOS is blocking the login. Choose a browser in Settings."
         case .other(let text): text
+        }
+    }
+}
+
+extension Browser {
+    var name: String { rawValue.capitalized }
+
+    func steps(last: String) -> String {
+        let allow = self == .safari ? "Turn on EzDownload." : "Click EzDownload, then turn on \(name)."
+        return """
+            macOS is blocking EzDownload from your \(name) login. To allow it:
+            1. Press Open System Settings.
+            2. \(allow) Already on? Turn it off and on.
+            3. \(last)
+            """
+    }
+}
+
+/// Opens the page where macOS lets the user allow this. Safari is only covered by Full Disk Access.
+struct PrivacySettingsButton: View {
+    let browser: Browser
+
+    var body: some View {
+        Button("Open System Settings") {
+            let page = browser == .safari ? "Privacy_AllFiles" : "Privacy_FilesAndFolders"
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(page)")!)
         }
     }
 }
@@ -216,6 +249,7 @@ struct SettingsView: View {
     @AppStorage("login") private var login = ""
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
     @State private var problem: String?
+    @State private var access = Browser.Access.allowed
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -246,11 +280,25 @@ struct SettingsView: View {
                     ForEach(Browser.allCases, id: \.rawValue) { Text($0.rawValue.capitalized).tag($0.rawValue) }
                 }
             }
-            if let browser = Browser(rawValue: login) { note(Self.advice(for: browser)) }
+            if let browser = Browser(rawValue: login) {
+                switch access {
+                case .allowed:
+                    note("✓ EzDownload can read your \(browser.name) login.")
+                case .missing:
+                    warning("There's no \(browser.name) login on this Mac. Choose another browser.")
+                case .blocked:
+                    warning(browser.steps(last: "Come back here to see if it worked."))
+                    PrivacySettingsButton(browser: browser).controlSize(.small)
+                }
+                note(Self.advice(for: browser))
+            }
             if let problem { note(problem) }
             Divider()
             Text(engineVersion.map { "yt-dlp \($0)" } ?? "yt-dlp is not installed yet").font(.caption).foregroundStyle(.secondary)
         }
+        .onChange(of: login, initial: true) { checkAccess() }
+        // Also when coming back from System Settings.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in checkAccess() }
     }
 
     private func row(_ label: String, @ViewBuilder control: () -> some View) -> some View {
@@ -262,17 +310,19 @@ struct SettingsView: View {
     }
 
     static func advice(for browser: Browser) -> String {
-        let access = switch browser {
-        case .firefox: ""
-        case .chrome: " macOS will ask for your Mac password to unlock Chrome's logins."
-        case .safari: " Safari needs Full Disk Access for EzDownload in System Settings, under Privacy & Security."
-        }
-        return "Used only when you press “Retry with my login”. Opens posts your account can already see. Sites can ban accounts used this way.\(access)"
+        let password = browser == .chrome ? " macOS will ask for your Mac password to unlock Chrome's logins." : ""
+        return "Used only when you press “Retry with my login”. Opens posts your account can already see. Sites can ban accounts used this way.\(password)"
     }
 
     private func note(_ text: String) -> some View {
         Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
+
+    private func warning(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.warning).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func checkAccess() { access = Browser(rawValue: login)?.access() ?? .allowed }
 
     private func chooseFolder() {
         let panel = NSOpenPanel()

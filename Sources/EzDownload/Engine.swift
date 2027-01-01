@@ -1,7 +1,33 @@
 import CryptoKit
 import Foundation
 
-enum Browser: String, CaseIterable, Sendable { case firefox, chrome, safari }
+enum Browser: String, CaseIterable, Sendable {
+    case firefox, chrome, safari
+
+    enum Access { case allowed, blocked, missing }
+
+    /// Where the browser keeps its logins.
+    func folder(home: URL) -> URL {
+        let path = switch self {
+        case .firefox: "Library/Application Support/Firefox/Profiles"
+        case .chrome: "Library/Application Support/Google/Chrome"
+        case .safari: "Library/Containers/com.apple.Safari/Data/Library/Cookies"
+        }
+        return home.appending(path: path)
+    }
+
+    /// Since macOS 27 these folders are closed to other apps until the user allows it, and macOS does not ask.
+    func access(home: URL = .homeDirectory) -> Access {
+        do {
+            _ = try FileManager.default.contentsOfDirectory(atPath: folder(home: home).path)
+            return .allowed
+        } catch CocoaError.fileReadNoPermission {
+            return .blocked
+        } catch {
+            return .missing
+        }
+    }
+}
 
 struct Options: Equatable, Sendable {
     var quality = 1080
@@ -16,7 +42,7 @@ struct SavedFile: Equatable, Sendable {
 }
 
 enum DownloadError: Error, Equatable {
-    case offline, needsLogin, noVideo, blocked, live, loginUnreadable, other(String)
+    case offline, needsLogin, noVideo, blocked, live, loginUnreadable, loginBlocked, other(String)
 }
 
 enum OutputLine: Equatable, Sendable {
@@ -98,6 +124,7 @@ func explain(_ errorText: String) -> DownloadError {
 struct Engine: Sendable {
     let root: URL
     let qjs: URL?
+    var home = URL.homeDirectory
 
     private static let program = "yt-dlp_macos"
 
@@ -165,7 +192,12 @@ struct Engine: Sendable {
         if result.output.contains("does not pass filter (!is_live)") { throw DownloadError.live }
         // A post mixing photos and videos reports an error for each photo, so saved videos count.
         // On YouTube an error can mean the sound is missing, so there it always counts.
-        if result.status != 0, files.isEmpty || link.site == .youtube { throw explain(result.errors) }
+        if result.status != 0, files.isEmpty || link.site == .youtube {
+            let problem = explain(result.errors)
+            // yt-dlp says "could not find" for a blocked folder too.
+            if problem == .loginUnreadable, options.login?.access(home: home) == .blocked { throw DownloadError.loginBlocked }
+            throw problem
+        }
         guard files.contains(where: \.hasVideo) else { throw DownloadError.noVideo }
         return files
     }
