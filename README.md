@@ -1,0 +1,68 @@
+# EzDownload
+
+Easy video downloads from your Mac's menu bar. Copy a link, click the icon, press one button, and the video lands in Downloads.
+
+Works with YouTube, TikTok, Instagram and Twitter/X.
+
+- **Light.** About 20 MB of memory and no CPU while idle. It never watches your clipboard in the background.
+- **Nothing to set up.** It fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) on first launch and keeps it current.
+- **Plays everywhere.** Saves MP4 files, up to 1080p.
+
+Needs macOS 15.4 or later and an Apple Silicon Mac (M1 or newer).
+
+## Install
+
+With Homebrew:
+
+```sh
+brew install --cask HaciyevAga/tap/ezdownload
+```
+
+Or download `EzDownload.zip` from [Releases](https://github.com/HaciyevAga/ezdownload/releases), unzip it, and move EzDownload to Applications.
+
+**The first time you open it**, macOS may say it can't check the app. Open System Settings, go to Privacy & Security, scroll down, and press Open Anyway.
+
+On first launch EzDownload downloads yt-dlp (about 53 MB). Links you add meanwhile wait in line.
+
+## Settings
+
+| Setting | What it does |
+|---|---|
+| Quality | 1080p, 720p or 480p. TikTok and Instagram often offer only one size. |
+| Save to | Downloads, or any folder. |
+| Open at login | Starts EzDownload with your Mac. |
+| Login for private posts | Uses the login from Firefox, Chrome or Safari. Off by default. |
+
+### Private posts
+
+Choose a browser in Settings. When a post needs a login, press **Retry with my login**. This opens only posts your account can already see.
+
+Sites can ban accounts used this way, for a while or for good. Use it sparingly, or with a second account. yt-dlp reads the login on your Mac, and EzDownload never stores it.
+
+- Chrome: macOS asks for your Mac password.
+- Safari: EzDownload needs Full Disk Access in System Settings.
+
+## Not included
+
+Playlists, whole profiles, live streams, editing, 4K, and Intel Macs.
+
+## Build it yourself
+
+You need Xcode 26 or later.
+
+```sh
+swift test                 # fast tests, no network
+scripts/build-app.sh       # makes build/EzDownload.app and build/EzDownload.zip
+```
+
+Real downloads from all four sites:
+
+```sh
+EZ_LIVE=1 EZ_QJS="$PWD/build/qjs" swift test --filter LiveTests
+```
+
+## Please note
+
+Download only videos you have the right to save. EzDownload is not connected to YouTube, TikTok, Instagram or Twitter/X.
+
+MIT license. Includes [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT). yt-dlp is downloaded separately under its own license.

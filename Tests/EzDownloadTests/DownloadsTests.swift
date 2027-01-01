@@ -8,10 +8,10 @@ import Testing
 private final class FakeEngine: Downloading {
     typealias Work = @Sendable (_ link: VideoLink, _ options: Options, _ folder: URL, _ call: Int) async throws -> [SavedFile]
     private struct Log { var installed: String?, calls: [Options] = [], checks = 0, running = 0, mostRunning = 0, folders: [URL] = [] }
-    private let log: Mutex<Log>, newest: String, work: Work
+    private let log: Mutex<Log>, newest: String, offline: Bool, work: Work
 
-    init(installed: String? = "2026.01.01", newest: String = "2026.01.01", work: @escaping Work) {
-        (self.newest, self.work) = (newest, work)
+    init(installed: String? = "2026.01.01", newest: String = "2026.01.01", offline: Bool = false, work: @escaping Work) {
+        (self.newest, self.offline, self.work) = (newest, offline, work)
         log = Mutex(Log(installed: installed))
     }
 
@@ -23,6 +23,7 @@ private final class FakeEngine: Downloading {
 
     func latest() async throws -> Release {
         log.withLock { $0.checks += 1 }
+        if offline { throw URLError(.notConnectedToInternet) }
         return Release(version: newest, url: URL(filePath: "/"), sha256: "")
     }
 
@@ -41,6 +42,16 @@ private final class FakeEngine: Downloading {
     }
 }
 
+/// Settings that never reach the disk, so tests leave no preference files behind.
+private final class MemoryDefaults: UserDefaults, @unchecked Sendable {
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func string(forKey key: String) -> String? { values[key] as? String }
+    override func integer(forKey key: String) -> Int { values[key] as? Int ?? 0 }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Int, forKey key: String) { values[key] = value }
+}
+
 private func copy(_ fixture: String, into folder: URL, hasVideo: Bool = true) throws -> SavedFile {
     let file = folder.appending(path: fixture)
     try FileManager.default.copyItem(at: fixtures.appending(path: fixture), to: file)
@@ -50,7 +61,7 @@ private func copy(_ fixture: String, into folder: URL, hasVideo: Bool = true) th
 private let first = "https://x.com/a/status/1", second = "https://x.com/a/status/2"
 
 @MainActor @Suite(.timeLimit(.minutes(1))) struct DownloadsTests {
-    private let defaults = UserDefaults(suiteName: "EzDownloadTests-\(UUID().uuidString)")!
+    private let defaults = MemoryDefaults()
     private let target: URL
 
     init() throws { target = try temporaryFolder() }
@@ -217,6 +228,14 @@ private let first = "https://x.com/a/status/1", second = "https://x.com/a/status
         }
         downloads.stopAll()
         #expect(!FileManager.default.fileExists(atPath: engine.folders[0].path))
+    }
+
+    @Test func firstLaunchWithoutInternetSaysSoAndKeepsTheLink() async throws {
+        let downloads = try make(FakeEngine(installed: nil, offline: true) { _, _, _, _ in [] })
+        _ = downloads.add(first)
+        await downloads.start()
+        #expect(downloads.setup == .failed(.offline))
+        #expect(downloads.items[0].state == .waiting)
     }
 
     @Test func startClearsLeftoversFromACrash() async throws {

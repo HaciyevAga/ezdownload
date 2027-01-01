@@ -144,11 +144,13 @@ private let instagram = link("https://www.instagram.com/reel/abc")
         echo 'EZT "Cat"'; echo 'EZP 1 2 NA NA NA avc1'; echo 'EZF {"filepath":"/t/1.mp4","title":"Cat","id":"a"}'
         """#)
         let (lines, sink) = AsyncStream<OutputLine>.makeStream()
-        let files = try await engine.download(instagram, options: Options(), into: try temporaryFolder()) { sink.yield($0) }
+        let folder = try temporaryFolder()
+        let files = try await engine.download(instagram, options: Options(), into: folder) { sink.yield($0) }
         sink.finish()
         var seen: [OutputLine] = []
         for await line in lines { seen.append(line) }
-        #expect(files == [SavedFile(url: URL(filePath: "/t/1.mp4"), title: "Cat", id: "a", hasVideo: true)])
+        // Only the file name is believed: a hostile title must not point the app at files elsewhere on the Mac.
+        #expect(files == [SavedFile(url: folder.appending(path: "1.mp4"), title: "Cat", id: "a", hasVideo: true)])
         #expect(seen.prefix(2) == [.title("Cat"), .progress(0.5)])
     }
 

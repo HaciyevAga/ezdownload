@@ -153,7 +153,9 @@ struct Engine: Sendable {
             if let line = parse(line: text) { onLine(line) }
         }
         for line in result.output.split(separator: "\n") {
-            if case .file(let file) = parse(line: String(line)) { files.append(file) }
+            guard case .file(let file) = parse(line: String(line)) else { continue }
+            // Only the name is used. A title could contain a fake line, and it must not reach files outside this folder.
+            files.append(SavedFile(url: folder.appending(path: file.url.lastPathComponent), title: file.title, id: file.id, hasVideo: file.hasVideo))
         }
         if result.output.contains("does not pass filter (!is_live)") { throw DownloadError.live }
         // A post mixing photos and videos reports an error for each photo, so saved videos count.
