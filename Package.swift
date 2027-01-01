@@ -6,6 +6,6 @@ let package = Package(
     platforms: [.macOS("15.4")],
     targets: [
         .executableTarget(name: "EzDownload"),
-        .testTarget(name: "EzDownloadTests", dependencies: ["EzDownload"]),
+        .testTarget(name: "EzDownloadTests", dependencies: ["EzDownload"], resources: [.copy("Fixtures")]),
     ]
 )
