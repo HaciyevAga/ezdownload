@@ -1,0 +1,200 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import EzDownload
+
+private func link(_ text: String) -> VideoLink {
+    guard case .video(let link) = findLink(in: text) else { fatalError("bad test link \(text)") }
+    return link
+}
+
+private let youtube = link("https://www.youtube.com/watch?v=abc")
+private let instagram = link("https://www.instagram.com/reel/abc")
+
+@Suite struct ArgumentTests {
+    private func arguments(_ link: VideoLink, _ options: Options = Options()) -> [String] {
+        EzDownload.arguments(for: link, options: options, qjs: URL(filePath: "/app/qjs"), folder: URL(filePath: "/tmp/x"))
+    }
+
+    @Test func linkComesLastAfterTheSeparator() {
+        #expect(arguments(youtube).suffix(2) == ["--", "https://www.youtube.com/watch?v=abc"])
+    }
+
+    @Test(arguments: [
+        ["--ignore-config"], ["--no-playlist"], ["--playlist-items", "1:20"], ["--match-filters", "!is_live"],
+        ["--js-runtimes", "quickjs:/app/qjs"],
+    ])
+    func alwaysPasses(flags: [String]) {
+        #expect(arguments(instagram).contains(flags))
+    }
+
+    @Test func qualityAppliesExceptOnInstagram() {
+        #expect(arguments(youtube, Options(quality: 720)).contains(["-S", "res:720"]))
+        #expect(!arguments(instagram, Options(quality: 720)).contains("-S"))
+    }
+
+    @Test func loginIsUsedOnlyWhenAskedFor() {
+        #expect(!arguments(instagram).contains("--cookies-from-browser"))
+        #expect(arguments(instagram, Options(login: .firefox)).contains(["--cookies-from-browser", "firefox"]))
+    }
+}
+
+@Suite struct OutputTests {
+    @Test(arguments: [
+        (#"EZT "Me at the zoo""#, OutputLine.title("Me at the zoo")),
+        ("EZP 50 100 NA NA NA avc1", .progress(0.5)),
+        ("EZP 50 NA 200 2 4 h264", .progress(0.3125)),
+        ("EZP NA NA NA NA NA NA", nil),
+        ("EZP 50 100 NA NA NA none", nil),
+        ("[youtube] abc: Downloading webpage", nil),
+        (#"EZF {"filepath": "/t/1.mp4", "title": "caf\u00e9", "id": "a", "vcodec": "avc1", "acodec": "none"}"#,
+         .file(SavedFile(url: URL(filePath: "/t/1.mp4"), title: "café", id: "a", hasVideo: true))),
+        (#"EZF {"filepath": "/t/2.m4a", "title": null, "id": "a", "vcodec": "none"}"#,
+         .file(SavedFile(url: URL(filePath: "/t/2.m4a"), title: nil, id: "a", hasVideo: false))),
+        (#"EZF {"filepath": "/t/3.mp4", "id": "a"}"#,
+         .file(SavedFile(url: URL(filePath: "/t/3.mp4"), title: nil, id: "a", hasVideo: true))),
+    ] as [(String, OutputLine?)])
+    func readsLines(line: String, expected: OutputLine?) {
+        #expect(parse(line: line) == expected)
+    }
+
+    @Test(arguments: [
+        ("ERROR: [TikTok] 6748451240264420610: Your IP address is blocked from accessing this post", DownloadError.blocked),
+        ("ERROR: unable to download video data: HTTP Error 403: Forbidden", .blocked),
+        ("ERROR: [twitter] 1: No video could be found in this tweet", .noVideo),
+        ("ERROR: [Instagram] 1: There is no video in this post", .noVideo),
+        ("ERROR: [Instagram] CWqAgUZgCku: Instagram sent an empty media response. Check if this post is accessible in your browser without being logged-in. If it is not, then use --cookies-from-browser", .needsLogin),
+        ("ERROR: [youtube] 1: Sign in to confirm your age. This video may be inappropriate for some users.", .needsLogin),
+        ("ERROR: [twitter] 1: You are not authorized to view this protected tweet. Use --cookies", .needsLogin),
+        ("ERROR: [youtube] 1: Unable to download API page: Failed to resolve 'www.youtube.com' ([Errno 8] nodename nor servname provided, or not known)", .offline),
+        ("ERROR: [Errno 1] Operation not permitted: '/Users/a/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies'", .loginUnreadable),
+        ("ERROR: could not find firefox cookies database in '/Users/a/Library/Application Support/Firefox/Profiles'", .loginUnreadable),
+        ("ERROR: [youtube] 1: This live event will begin in 3 hours.", .live),
+        ("WARNING: something\nERROR: [youtube] 1: This video is unavailable\n", .other("This video is unavailable")),
+        ("ERROR: first\nERROR: last one", .other("last one")),
+    ])
+    func explainsErrors(text: String, expected: DownloadError) {
+        #expect(explain(text) == expected)
+    }
+}
+
+@Suite struct InstallTests {
+    /// A zip shaped like yt-dlp's release, holding a script that prints `prints` as its version.
+    private func release(_ version: String, prints: String, sha256: String? = nil) throws -> Release {
+        let folder = try temporaryFolder(), content = folder.appending(path: "content")
+        try makeScript("echo \(prints)", in: content)
+        let zip = folder.appending(path: "engine.zip")
+        let ditto = try Process.run(URL(filePath: "/usr/bin/ditto"), arguments: ["-c", "-k", content.path, zip.path])
+        ditto.waitUntilExit()
+        let digest = SHA256.hash(data: try Data(contentsOf: zip)).map { String(format: "%02x", $0) }.joined()
+        return Release(version: version, url: zip, sha256: sha256 ?? digest)
+    }
+
+    @Test func installsAndReplacesTheOldVersion() async throws {
+        let root = try temporaryFolder(), engine = Engine(root: root, qjs: nil)
+        #expect(engine.installedVersion == nil)
+        try await engine.install(try release("2026.01.01", prints: "2026.01.01")) { _ in }
+        #expect(engine.installedVersion == "2026.01.01")
+        try await engine.install(try release("2026.12.12", prints: "2026.12.12")) { _ in }
+        #expect(engine.installedVersion == "2026.12.12")
+        // The old version may still be running a download, so it goes when the next one starts.
+        #expect(FileManager.default.fileExists(atPath: root.appending(path: "2026.01.01").path))
+        _ = try? await engine.download(youtube, options: Options(), into: try temporaryFolder()) { _ in }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["2026.12.12"])
+    }
+
+    @Test func refusesAWrongChecksum() async throws {
+        let engine = Engine(root: try temporaryFolder(), qjs: nil)
+        let bad = try release("2026.01.01", prints: "2026.01.01", sha256: String(repeating: "0", count: 64))
+        await #expect(throws: (any Error).self) { try await engine.install(bad) { _ in } }
+        #expect(engine.installedVersion == nil)
+    }
+
+    @Test func keepsTheOldVersionWhenTheNewOneDoesNotRun() async throws {
+        let engine = Engine(root: try temporaryFolder(), qjs: nil)
+        try await engine.install(try release("2026.01.01", prints: "2026.01.01")) { _ in }
+        let broken = try release("2026.12.12", prints: "something else")
+        await #expect(throws: (any Error).self) { try await engine.install(broken) { _ in } }
+        #expect(engine.installedVersion == "2026.01.01")
+    }
+
+    @Test func refusesAVersionThatIsNotAVersion() async throws {
+        let engine = Engine(root: try temporaryFolder(), qjs: nil)
+        let sneaky = try release("../../evil", prints: "../../evil")
+        await #expect(throws: (any Error).self) { try await engine.install(sneaky) { _ in } }
+    }
+}
+
+@Suite struct RunTests {
+    private func engine(script: String) throws -> Engine {
+        let root = try temporaryFolder()
+        try makeScript(script, in: root.appending(path: "2026.01.01"))
+        return Engine(root: root, qjs: nil)
+    }
+
+    @Test func returnsSavedFilesAndReportsProgress() async throws {
+        let engine = try engine(script: #"""
+        echo 'EZT "Cat"'; echo 'EZP 1 2 NA NA NA avc1'; echo 'EZF {"filepath":"/t/1.mp4","title":"Cat","id":"a"}'
+        """#)
+        let (lines, sink) = AsyncStream<OutputLine>.makeStream()
+        let files = try await engine.download(instagram, options: Options(), into: try temporaryFolder()) { sink.yield($0) }
+        sink.finish()
+        var seen: [OutputLine] = []
+        for await line in lines { seen.append(line) }
+        #expect(files == [SavedFile(url: URL(filePath: "/t/1.mp4"), title: "Cat", id: "a", hasVideo: true)])
+        #expect(seen.prefix(2) == [.title("Cat"), .progress(0.5)])
+    }
+
+    private static let savesOneThenFails = #"""
+    echo 'EZF {"filepath":"/t/1.mp4","id":"a"}'; echo 'ERROR: HTTP Error 403: Forbidden' >&2; exit 1
+    """#
+
+    @Test func youtubeVideoWithoutItsSoundIsAnError() async throws {
+        let engine = try engine(script: Self.savesOneThenFails)
+        await #expect(throws: DownloadError.blocked) {
+            try await engine.download(youtube, options: Options(), into: try temporaryFolder()) { _ in }
+        }
+    }
+
+    @Test func photosInAMixedPostDoNotHideItsVideos() async throws {
+        let engine = try engine(script: Self.savesOneThenFails)
+        let files = try await engine.download(instagram, options: Options(), into: try temporaryFolder()) { _ in }
+        #expect(files.count == 1)
+    }
+
+    @Test(arguments: [
+        ("echo '[download] Show does not pass filter (!is_live), skipping ..'", DownloadError.live),
+        ("echo nothing", .noVideo),
+    ])
+    func nothingSavedIsAnError(script: String, expected: DownloadError) async throws {
+        let engine = try engine(script: script)
+        await #expect(throws: expected) {
+            try await engine.download(youtube, options: Options(), into: try temporaryFolder()) { _ in }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancelEndsTheEngineAndItsHelpers() async throws {
+        let folder = try temporaryFolder()
+        let engine = try engine(script: "sleep 30 & echo $$ $! > '\(folder.path)/pids'; wait")
+        let task = Task { try await engine.download(youtube, options: Options(), into: folder) { _ in } }
+        var pids: [Int32] = []
+        while pids.count < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+            let text = (try? String(contentsOf: folder.appending(path: "pids"), encoding: .utf8)) ?? ""
+            pids = text.split(whereSeparator: \.isWhitespace).compactMap { Int32($0) }
+        }
+        let start = ContinuousClock.now
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(ContinuousClock.now - start < .seconds(2))
+        try await Task.sleep(for: .milliseconds(200))
+        for pid in pids { #expect(kill(pid, 0) == -1) }
+    }
+}
+
+private func makeScript(_ body: String, in folder: URL) throws {
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.appending(path: "yt-dlp_macos")
+    try Data("#!/bin/sh\n\(body)\n".utf8).write(to: file)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+}
