@@ -2,7 +2,7 @@
 
 cask "ezdownload" do
   version "0.1.0"
-  sha256 "998804cba29adaf7baa6b77b8479cc78d70009f7ff5b0f4f6cb70d5986346fba"
+  sha256 "45ad66bdb73bfda8414bc9ce2ef786d56f762eb52bc90dc229d350effea920dc"
 
   url "https://github.com/HaciyevAga/ezdownload/releases/download/v#{version}/EzDownload.zip"
   name "EzDownload"
