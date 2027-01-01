@@ -145,9 +145,10 @@ struct Engine: Sendable {
 
     func download(_ link: VideoLink, options: Options, into folder: URL,
                   onLine: @escaping @Sendable (OutputLine) -> Void) async throws -> [SavedFile] {
-        guard let version = installedVersion else { throw DownloadError.other("yt-dlp is not installed") }
+        let versions = installedVersions  // read once: an update may add a newer one at any moment
+        guard let version = versions.max() else { throw DownloadError.other("yt-dlp is not installed") }
         // Downloads run one at a time, so nothing uses an older version any more.
-        for name in installedVersions where name != version { try? FileManager.default.removeItem(at: root.appending(path: name)) }
+        for name in versions where name != version { try? FileManager.default.removeItem(at: root.appending(path: name)) }
         var files: [SavedFile] = []
         let result = try await run(program(in: version), arguments(for: link, options: options, qjs: qjs, folder: folder)) { text in
             if let line = parse(line: text) { onLine(line) }
