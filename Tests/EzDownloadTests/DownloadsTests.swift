@@ -67,7 +67,7 @@ private let first = "https://x.com/a/status/1", second = "https://x.com/a/status
     init() throws { target = try temporaryFolder() }
 
     private func make(_ engine: FakeEngine) throws -> Downloads {
-        Downloads(engine: engine, defaults: defaults, downloadsFolder: target, workFolder: try temporaryFolder())
+        Downloads(engine: engine, defaults: defaults, downloadsFolder: target, workFolder: try temporaryFolder(), lame: lame)
     }
 
     private func settle(_ downloads: Downloads) async throws {
@@ -143,6 +143,41 @@ private let first = "https://x.com/a/status/1", second = "https://x.com/a/status
         try await settle(downloads)
         #expect(try savedNames() == ["Cat.mp4"])
         #expect(try await AVURLAsset(url: target.appending(path: "Cat.mp4")).loadTracks(withMediaType: .audio).count == 1)
+    }
+
+    @Test(arguments: [Format.m4a, .wav, .gif]) func savesTheChosenFormatOnly(format: Format) async throws {
+        let engine = FakeEngine { _, _, folder, _ in
+            [SavedFile(url: try await wholeVideo(in: folder), title: "Cat", id: "1", hasVideo: true)]
+        }
+        let downloads = try make(engine)
+        #expect(downloads.add(first, as: format) == nil)
+        try await settle(downloads)
+        #expect(engine.calls.map(\.format) == [format])
+        #expect(try savedNames() == ["Cat.\(format.rawValue)"])
+    }
+
+    @Test func sameLinkInAnotherFormatIsAnotherDownload() async throws {
+        let downloads = try make(FakeEngine { _, _, folder, _ in
+            [SavedFile(url: try await wholeVideo(in: folder), title: "Cat", id: "1", hasVideo: true)]
+        })
+        #expect(downloads.add(first) == nil)
+        #expect(downloads.add(first, as: .m4a) == nil)
+        #expect(downloads.add(first, as: .m4a) != nil)
+        try await settle(downloads)
+        #expect(try savedNames() == ["Cat.m4a", "Cat.mp4"])
+    }
+
+    @Test func silentVideosAreSkippedWhenSavingSound() async throws {
+        let downloads = try make(FakeEngine { link, _, folder, _ in
+            let silent = try copy("video.mp4", into: folder)
+            if link.url.absoluteString == first { return [silent] }
+            return [silent, SavedFile(url: try await wholeVideo(in: folder), title: "Cat", id: "2", hasVideo: true)]
+        })
+        _ = downloads.add(first, as: .m4a)
+        _ = downloads.add(second, as: .m4a)
+        try await settle(downloads)
+        #expect(downloads.items.map(\.state) == [.failed(.noSound), .done([target.appending(path: "Cat.m4a")], note: nil)])
+        #expect(try savedNames() == ["Cat.m4a"])
     }
 
     @Test func twoVideosInOnePostStaySeparate() async throws {

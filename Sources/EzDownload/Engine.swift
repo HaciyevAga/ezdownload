@@ -32,6 +32,7 @@ enum Browser: String, CaseIterable, Sendable {
 struct Options: Equatable, Sendable {
     var quality = 1080
     var login: Browser?
+    var format = Format.mp4
 }
 
 struct SavedFile: Equatable, Sendable {
@@ -42,7 +43,7 @@ struct SavedFile: Equatable, Sendable {
 }
 
 enum DownloadError: Error, Equatable {
-    case offline, needsLogin, noVideo, blocked, live, loginUnreadable, loginBlocked, other(String)
+    case offline, needsLogin, noVideo, noSound, blocked, live, loginUnreadable, loginBlocked, other(String)
 }
 
 enum OutputLine: Equatable, Sendable {
@@ -58,10 +59,11 @@ struct Release: Equatable, Sendable {
 // MARK: - Talking to yt-dlp
 
 func arguments(for link: VideoLink, options: Options, qjs: URL?, folder: URL) -> [String] {
+    let soundOnly = options.format.isSound && link.site == .youtube
     var list = [
         "--ignore-config", "--no-plugin-dirs", "--no-playlist", "--playlist-items", "1:20", "--match-filters", "!is_live",
         "--socket-timeout", "20", "--no-warnings", "--no-quiet", "--progress", "--newline", "--progress-delta", "0.5",
-        "--progress-template", "download:EZP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(info.playlist_index)s %(info.n_entries)s %(info.vcodec)s",
+        "--progress-template", "download:EZP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(info.playlist_index)s %(info.n_entries)s \(soundOnly ? "sound" : "%(info.vcodec)s")",
         "--print", "before_dl:EZT %(title)j",
         "--print", "after_move:EZF %(.{filepath,title,id,vcodec})j",
         "-P", folder.path, "-o", "%(autonumber)s.%(ext)s",
@@ -71,11 +73,16 @@ func arguments(for link: VideoLink, options: Options, qjs: URL?, folder: URL) ->
     if let qjs { list += ["--no-js-runtimes", "--js-runtimes", "quickjs:\(qjs.path)"] }
     // YouTube keeps HD video and sound apart; the comma asks for both as separate files.
     // If nothing matches after the comma, yt-dlp still reports success, so any sound is accepted there.
-    list += ["-f", link.site == .youtube
-        ? "bv[vcodec^=avc1][ext=mp4]/b[ext=mp4],ba[ext=m4a][audio_channels<=?2]/b[ext=mp4]/ba"
-        : "b[vcodec^=h264]/b[ext=mp4]/b"]
+    let picture = "bv[vcodec^=avc1][ext=mp4]/b[ext=mp4]", sound = "ba[ext=m4a][audio_channels<=?2]/b[ext=mp4]"
+    let choice = switch options.format {
+    case _ where link.site != .youtube: "b[vcodec^=h264]/b[ext=mp4]/b"
+    case .mp4: "\(picture),\(sound)/ba"
+    case .gif: picture
+    case .mp3, .m4a, .wav: sound
+    }
+    list += ["-f", choice]
     // Instagram does not say how big its ready-made files are, so sorting by size would pick at random.
-    if link.site != .instagram { list += ["-S", "res:\(options.quality)"] }
+    if link.site != .instagram { list += ["-S", "res:\(options.format == .gif ? 480 : options.quality)"] }
     if let browser = options.login { list += ["--cookies-from-browser", browser.rawValue] }
     return list + ["--", link.url.absoluteString]
 }
@@ -88,7 +95,7 @@ func parse(line: String) -> OutputLine? {
         return (try? JSONDecoder().decode(String.self, from: Data(rest.utf8))).map(OutputLine.title)
     case "EZP":
         let parts = rest.split(separator: " ")
-        // Sound-only files are skipped: they are small, and would send the bar back to zero.
+        // The sound that comes with a video is skipped: it is small, and would send the bar back to zero.
         guard parts.count == 6, parts[5] != "none", let done = Double(parts[0]),
               let total = Double(parts[1]) ?? Double(parts[2]), total > 0 else { return nil }
         let index = Double(parts[3]) ?? 1, count = Double(parts[4]) ?? 1
@@ -198,7 +205,7 @@ struct Engine: Sendable {
             if problem == .loginUnreadable, options.login?.access(home: home) == .blocked { throw DownloadError.loginBlocked }
             throw problem
         }
-        guard files.contains(where: \.hasVideo) else { throw DownloadError.noVideo }
+        guard files.contains(where: { $0.hasVideo || options.format.isSound }) else { throw DownloadError.noVideo }
         return files
     }
 
@@ -207,7 +214,7 @@ struct Engine: Sendable {
 }
 
 /// Runs a program to its end. Cancelling the task stops it and everything it started.
-private func run(_ program: URL, _ arguments: [String],
+func run(_ program: URL, _ arguments: [String],
                  onLine: @escaping @Sendable (String) -> Void = { _ in }) async throws -> (status: Int32, output: String, errors: String) {
     try Task.checkCancellation()
     let process = Process(), output = Pipe(), errors = Pipe()

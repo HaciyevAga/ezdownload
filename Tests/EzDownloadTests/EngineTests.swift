@@ -33,6 +33,23 @@ private let instagram = link("https://www.instagram.com/reel/abc")
         #expect(arguments(youtube).contains { $0.hasSuffix(",ba[ext=m4a][audio_channels<=?2]/b[ext=mp4]/ba") })
     }
 
+    @Test(arguments: [Format.mp3, .m4a, .wav]) func soundFromYouTubeSkipsThePicture(format: Format) {
+        let list = arguments(youtube, Options(format: format))
+        #expect(list.contains(["-f", "ba[ext=m4a][audio_channels<=?2]/b[ext=mp4]"]))
+        // Progress of sound-only files is normally ignored, and here it is all there is.
+        #expect(list.contains { $0.hasPrefix("download:EZP") && $0.hasSuffix(" sound") })
+    }
+
+    @Test func gifSkipsTheSoundAndStaysSmall() {
+        let list = arguments(youtube, Options(format: .gif))
+        #expect(list.contains(["-f", "bv[vcodec^=avc1][ext=mp4]/b[ext=mp4]"]))
+        #expect(list.contains(["-S", "res:480"]))
+    }
+
+    @Test(arguments: Format.allCases) func otherSitesGiveOneFileWithBoth(format: Format) {
+        #expect(arguments(instagram, Options(format: format)).contains(["-f", "b[vcodec^=h264]/b[ext=mp4]/b"]))
+    }
+
     @Test func qualityAppliesExceptOnInstagram() {
         #expect(arguments(youtube, Options(quality: 720)).contains(["-S", "res:720"]))
         #expect(!arguments(instagram, Options(quality: 720)).contains("-S"))
@@ -51,6 +68,7 @@ private let instagram = link("https://www.instagram.com/reel/abc")
         ("EZP 50 NA 200 2 4 h264", .progress(0.3125)),
         ("EZP NA NA NA NA NA NA", nil),
         ("EZP 50 100 NA NA NA none", nil),
+        ("EZP 50 100 NA NA NA sound", .progress(0.5)),
         ("[youtube] abc: Downloading webpage", nil),
         (#"EZF {"filepath": "/t/1.mp4", "title": "caf\u00e9", "id": "a", "vcodec": "avc1", "acodec": "none"}"#,
          .file(SavedFile(url: URL(filePath: "/t/1.mp4"), title: "café", id: "a", hasVideo: true))),
@@ -196,6 +214,15 @@ private let instagram = link("https://www.instagram.com/reel/abc")
         // Only the file name is believed: a hostile title must not point the app at files elsewhere on the Mac.
         #expect(files == [SavedFile(url: folder.appending(path: "1.mp4"), title: "Cat", id: "a", hasVideo: true)])
         #expect(seen.prefix(2) == [.title("Cat"), .progress(0.5)])
+    }
+
+    @Test func soundAloneIsEnoughOnlyWhenSoundWasAskedFor() async throws {
+        let engine = try engine(script: #"echo 'EZF {"filepath":"/t/1.m4a","id":"a","vcodec":"none"}'"#)
+        let files = try await engine.download(youtube, options: Options(format: .mp3), into: try temporaryFolder()) { _ in }
+        #expect(files.map(\.hasVideo) == [false])
+        await #expect(throws: DownloadError.noVideo) {
+            try await engine.download(youtube, options: Options(), into: try temporaryFolder()) { _ in }
+        }
     }
 
     private static let savesOneThenFails = #"""

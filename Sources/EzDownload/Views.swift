@@ -207,6 +207,7 @@ extension DownloadError {
         case .needsLogin where usedLogin: "Your \(browser) login can't open this post. Open the post in \(browser) to check that you are logged in and can see it."
         case .needsLogin: "This post needs a login."
         case .noVideo: "There's no video in this post."
+        case .noSound: "This video has no sound."
         case .blocked: "The site refused this download. Try again later."
         case .live: "Live streams can't be downloaded."
         case .loginUnreadable: "There's no \(browser) login on this Mac. Choose another browser in Settings."

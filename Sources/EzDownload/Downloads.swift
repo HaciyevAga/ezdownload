@@ -20,6 +20,7 @@ extension Engine: Downloading {}
     struct Item: Identifiable {
         let id = UUID()
         let link: VideoLink
+        let format: Format
         var title: String?
         var state = State.waiting
         fileprivate(set) var useLogin = false
@@ -41,14 +42,16 @@ extension Engine: Downloading {}
     private let defaults: UserDefaults
     private let downloadsFolder: URL
     private let workFolder: URL
+    private let lame: URL
     private var current: (id: UUID, task: Task<Void, Never>)?
     private var update: Task<Bool, Never>?
     /// The unfinished copy while a video moves to its folder.
     private var partial: URL?
 
     init(engine: any Downloading, defaults: UserDefaults = .standard, downloadsFolder: URL = .downloadsDirectory,
-         workFolder: URL = .temporaryDirectory.appending(path: "EzDownload")) {
-        (self.engine, self.defaults, self.downloadsFolder, self.workFolder) = (engine, defaults, downloadsFolder, workFolder)
+         workFolder: URL = .temporaryDirectory.appending(path: "EzDownload"),
+         lame: URL = Bundle.main.bundleURL.appending(path: "Contents/Helpers/lame")) {
+        (self.engine, self.defaults, self.downloadsFolder, self.workFolder, self.lame) = (engine, defaults, downloadsFolder, workFolder, lame)
         setup = engine.installedVersion == nil ? .installing(0) : .ready
     }
 
@@ -76,15 +79,15 @@ extension Engine: Downloading {}
     }
 
     /// Returns a message when the text holds nothing to download.
-    func add(_ text: String) -> String? {
+    func add(_ text: String, as format: Format = .mp4) -> String? {
         switch findLink(in: text) {
         case .none:
             return "No YouTube, TikTok, Instagram or Twitter link found."
         case .notAVideo(let site):
             return "That \(site.rawValue) link isn't a single video. Open the video and copy its link."
         case .video(let link):
-            if items.contains(where: { $0.link == link && $0.isPending }) { return "That video is already in the list." }
-            items.append(Item(link: link))
+            if items.contains(where: { $0.link == link && $0.format == format && $0.isPending }) { return "That video is already in the list." }
+            items.append(Item(link: link, format: format))
             runNext()
             return nil
         }
@@ -148,7 +151,7 @@ extension Engine: Downloading {}
 
         let login = item.useLogin ? defaults.string(forKey: "login").flatMap(Browser.init) : nil
         let quality = defaults.integer(forKey: "quality")
-        var saved = try await engine.download(item.link, options: Options(quality: quality > 0 ? quality : 1080, login: login), into: work) { line in
+        var saved = try await engine.download(item.link, options: Options(quality: quality > 0 ? quality : 1080, login: login, format: item.format), into: work) { line in
             Task { @MainActor in self.show(line, for: item.id) }
         }
         if item.link.site == .youtube, saved.count == 2 {  // the picture, then the sound
@@ -156,10 +159,22 @@ extension Engine: Downloading {}
             try await join(video: video.url, sound: saved[1].url, to: joined)
             saved = [SavedFile(url: joined, title: video.title, id: video.id, hasVideo: true)]
         }
-        try Task.checkCancellation()
-        let (folder, note) = destination()
-        var urls: [URL] = []
+        var notes: [String] = [], converted: [SavedFile] = []
         for file in saved {
+            do {
+                let (url, note) = try await convert(file.url, to: item.format, lame: lame)
+                converted.append(SavedFile(url: url, title: file.title, id: file.id, hasVideo: file.hasVideo))
+                if let note, !notes.contains(note) { notes.append(note) }
+            } catch DownloadError.noSound where saved.count > 1 {
+                continue  // other videos in the post may have sound
+            }
+        }
+        guard !converted.isEmpty else { throw DownloadError.noSound }
+        try Task.checkCancellation()
+        let (folder, folderNote) = destination()
+        if let folderNote { notes.append(folderNote) }
+        var urls: [URL] = []
+        for file in converted {
             // Moving to another disk is a slow copy, so the file stays hidden until it is whole.
             let part = folder.appending(path: ".EzDownload-\(UUID().uuidString)").appendingPathExtension(file.url.pathExtension)
             partial = part
@@ -168,7 +183,7 @@ extension Engine: Downloading {}
             try Task.checkCancellation()
             urls.append(try moveWithoutOverwriting(part, to: folder, name: fileName(title: file.title, site: item.link.site, id: file.id)))
         }
-        return .done(urls, note: note)
+        return .done(urls, note: notes.isEmpty ? nil : notes.joined(separator: " "))
     }
 
     private func destination() -> (URL, note: String?) {
