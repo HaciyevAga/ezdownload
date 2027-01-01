@@ -90,6 +90,31 @@ func wholeVideo(in folder: URL) async throws -> URL {
         #expect(try Data(contentsOf: result.url).count > 1000)
     }
 
+    private func videoCodec(_ file: URL) async throws -> CMFormatDescription.MediaSubType? {
+        try await AVURLAsset(url: file).loadTracks(withMediaType: .video).first?.load(.formatDescriptions).first?.mediaSubType
+    }
+
+    /// Facebook's HD files are sometimes VP9, which QuickTime and Finder can't play.
+    @Test func vp9BecomesAVideoThatPlays() async throws {
+        let result = try await convert(try fixture("vp9.mp4", savedAs: "1.mp4"), to: .mp4, lame: lame)
+        #expect(result.url.pathExtension == "mp4")
+        #expect(try await videoCodec(result.url) == .h264)
+        let asset = AVURLAsset(url: result.url)
+        #expect(try await asset.loadTracks(withMediaType: .audio).count == 1)
+        #expect((0.9...1.3).contains(try await asset.load(.duration).seconds))
+    }
+
+    @Test func aVP9VideoCanBecomeAGIF() async throws {
+        let result = try await convert(try fixture("vp9.mp4", savedAs: "1.mp4"), to: .gif, lame: lame)
+        #expect(result.url.pathExtension == "gif")
+    }
+
+    @Test func anOrdinaryVideoIsNotEncodedAgain() async throws {
+        let file = try fixture("video.mp4", savedAs: "1.mp4"), before = try Data(contentsOf: file)
+        let result = try await convert(file, to: .mp4, lame: lame)
+        #expect(try Data(contentsOf: result.url) == before)
+    }
+
     @Test func anMP3IsKeptAsItIs() async throws {
         let file = try fixture("sound.mp3", savedAs: "1.mp3")
         // An encoder that always fails shows that nothing is encoded again.

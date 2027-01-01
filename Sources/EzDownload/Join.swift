@@ -1,4 +1,5 @@
 import AVFoundation
+import VideoToolbox
 
 /// Runs media work on a thread of its own. Reading samples blocks while AVFoundation waits for one of Swift's
 /// shared threads, so several joins on those threads could wait for each other forever.
@@ -56,6 +57,19 @@ func unpackStream(_ file: URL) async throws -> URL {
     defer { try? FileManager.default.removeItem(at: stream) }
     let isSilent = try await AVURLAsset(url: stream).loadTracks(withMediaType: .audio).isEmpty
     try await join(video: stream, sound: isSilent ? nil : stream, to: output)
+    return output
+}
+
+/// Facebook's HD files are sometimes VP9. macOS can decode that, but only in apps that ask for it, so Finder and
+/// QuickTime refuse the file. Such a video is encoded again as H.264. Other files are returned as they are.
+func makePlayable(_ file: URL) async throws -> URL {
+    // The codec is checked, not isPlayable: that turns true for VP9 in this app once the decoder is on.
+    let asset = AVURLAsset(url: file), track = try? await asset.loadTracks(withMediaType: .video).first
+    guard let codec = try? await track?.load(.formatDescriptions).first?.mediaSubType, codec.rawValue == kCMVideoCodecType_VP9 else { return file }
+    VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
+    let output = file.deletingPathExtension().appendingPathExtension("h264.mp4")
+    guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else { throw CocoaError(.fileReadUnknown) }
+    try await export.export(to: output, as: .mp4)
     return output
 }
 
