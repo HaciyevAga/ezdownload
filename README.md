@@ -4,7 +4,7 @@ Easy video downloads from your Mac's menu bar. Copy a link, click the icon, pres
 
 Works with YouTube, TikTok, Instagram and Twitter/X.
 
-- **Light.** About 20 MB of memory and no CPU while idle. It never watches your clipboard in the background.
+- **Light.** Under 40 MB of memory and no CPU while idle. It never watches your clipboard in the background.
 - **Nothing to set up.** It fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) on first launch and keeps it current.
 - **Plays everywhere.** Saves MP4 files, up to 1080p.
 
@@ -20,7 +20,7 @@ brew install --cask HaciyevAga/tap/ezdownload
 
 Or download `EzDownload.zip` from [Releases](https://github.com/HaciyevAga/ezdownload/releases), unzip it, and move EzDownload to Applications.
 
-**The first time you open it**, macOS may say it can't check the app. Open System Settings, go to Privacy & Security, scroll down, and press Open Anyway.
+**The first time you open it**, macOS will block it, because the app isn't registered with Apple. Press Done, open System Settings, go to Privacy & Security, scroll down, and press Open Anyway.
 
 On first launch EzDownload downloads yt-dlp (about 53 MB). Links you add meanwhile wait in line.
 

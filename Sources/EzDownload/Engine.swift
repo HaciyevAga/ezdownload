@@ -33,17 +33,20 @@ struct Release: Equatable, Sendable {
 
 func arguments(for link: VideoLink, options: Options, qjs: URL?, folder: URL) -> [String] {
     var list = [
-        "--ignore-config", "--no-playlist", "--playlist-items", "1:20", "--match-filters", "!is_live",
+        "--ignore-config", "--no-plugin-dirs", "--no-playlist", "--playlist-items", "1:20", "--match-filters", "!is_live",
         "--socket-timeout", "20", "--no-warnings", "--no-quiet", "--progress", "--newline", "--progress-delta", "0.5",
         "--progress-template", "download:EZP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(info.playlist_index)s %(info.n_entries)s %(info.vcodec)s",
         "--print", "before_dl:EZT %(title)j",
         "--print", "after_move:EZF %(.{filepath,title,id,vcodec})j",
         "-P", folder.path, "-o", "%(autonumber)s.%(ext)s",
+        // A tweet without a video can hold a link to any website; "generic" is what would follow it there.
+        "--use-extractors", "default,-generic",
     ]
     if let qjs { list += ["--no-js-runtimes", "--js-runtimes", "quickjs:\(qjs.path)"] }
     // YouTube keeps HD video and sound apart; the comma asks for both as separate files.
+    // If nothing matches after the comma, yt-dlp still reports success, so any sound is accepted there.
     list += ["-f", link.site == .youtube
-        ? "bv[vcodec^=avc1][ext=mp4]/b[ext=mp4],ba[ext=m4a][audio_channels<=?2]"
+        ? "bv[vcodec^=avc1][ext=mp4]/b[ext=mp4],ba[ext=m4a][audio_channels<=?2]/b[ext=mp4]/ba"
         : "b[vcodec^=h264]/b[ext=mp4]/b"]
     // Instagram does not say how big its ready-made files are, so sorting by size would pick at random.
     if link.site != .instagram { list += ["-S", "res:\(options.quality)"] }
@@ -80,10 +83,11 @@ func explain(_ errorText: String) -> DownloadError {
     if has("cookies database", "Cookies.binarycookies", "Operation not permitted") { return .loginUnreadable }
     if has("Failed to resolve", "nodename nor servname", "Network is unreachable", "timed out", "Connection refused") { return .offline }
     if has("IP address is blocked", "HTTP Error 403", "HTTP Error 429") { return .blocked }
-    if has("No video could be found", "There is no video", "No video formats found") { return .noVideo }
+    if has("No video could be found", "There is no video", "No video formats found", "No suitable extractor") { return .noVideo }
     if has("live event", "live broadcast", "livestream") { return .live }
     if has("logged-in", "log in", "login", "sign in", "not authorized", "requires authentication", "--cookies") { return .needsLogin }
-    let message = last.replacing(/^ERROR: (\[[^\]]+\] [^:\s]+: )?/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    if has("Requested format is not available") { return .other("This video isn't offered in a format EzDownload can save.") }
+    let message = last.replacing(/; please report this issue.*/, with: "").replacing(/^ERROR: (\[[^\]]+\] [^:\s]+: )?/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     return .other(String(message.prefix(200)))
 }
 

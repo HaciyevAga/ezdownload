@@ -23,9 +23,16 @@ extension Engine: Downloading {}
         var title: String?
         var state = State.waiting
         fileprivate var useLogin = false
+
+        var isRunning: Bool { if case .running = state { true } else { false } }
+        var isPending: Bool { isRunning || state == .waiting }
     }
 
     private(set) var items: [Item] = []
+    /// The running download, then the waiting ones in order, then the finished ones, newest first.
+    var listed: [Item] {
+        items.filter(\.isRunning) + items.filter { $0.state == .waiting } + items.filter { !$0.isPending }.reversed()
+    }
     private(set) var setup: Setup
     /// How the latest download ended, until the window is opened.
     var news: News?
@@ -36,6 +43,8 @@ extension Engine: Downloading {}
     private let workFolder: URL
     private var current: (id: UUID, task: Task<Void, Never>)?
     private var update: Task<Bool, Never>?
+    /// The unfinished copy while a video moves to its folder.
+    private var partial: URL?
 
     init(engine: any Downloading, defaults: UserDefaults = .standard, downloadsFolder: URL = .downloadsDirectory,
          workFolder: URL = .temporaryDirectory.appending(path: "EzDownload")) {
@@ -74,12 +83,7 @@ extension Engine: Downloading {}
         case .notAVideo(let site):
             return "That \(site.rawValue) link isn't a single video. Open the video and copy its link."
         case .video(let link):
-            let isPending = items.contains { item in
-                guard item.link == link else { return false }
-                if case .running = item.state { return true }
-                return item.state == .waiting
-            }
-            if isPending { return "That video is already in the list." }
+            if items.contains(where: { $0.link == link && $0.isPending }) { return "That video is already in the list." }
             items.append(Item(link: link))
             runNext()
             return nil
@@ -104,6 +108,7 @@ extension Engine: Downloading {}
     func stopAll() {
         current?.task.cancel()
         try? FileManager.default.removeItem(at: workFolder)
+        if let partial { try? FileManager.default.removeItem(at: partial) }
     }
 
     // MARK: - Running
@@ -146,14 +151,23 @@ extension Engine: Downloading {}
         var saved = try await engine.download(item.link, options: Options(quality: quality > 0 ? quality : 1080, login: login), into: work) { line in
             Task { @MainActor in self.show(line, for: item.id) }
         }
-        if let sound = saved.first(where: { !$0.hasVideo }), let video = saved.first(where: \.hasVideo) {
-            let joined = work.appending(path: "joined.mp4")
-            try await join(video: video.url, sound: sound.url, to: joined)
+        if item.link.site == .youtube, saved.count == 2 {  // the picture, then the sound
+            let video = saved[0], joined = work.appending(path: "joined.mp4")
+            try await join(video: video.url, sound: saved[1].url, to: joined)
             saved = [SavedFile(url: joined, title: video.title, id: video.id, hasVideo: true)]
         }
         try Task.checkCancellation()
         let (folder, note) = destination()
-        let urls = try saved.map { try moveWithoutOverwriting($0.url, to: folder, name: fileName(title: $0.title, site: item.link.site, id: $0.id)) }
+        var urls: [URL] = []
+        for file in saved {
+            // Moving to another disk is a slow copy, so the file stays hidden until it is whole.
+            let part = folder.appending(path: ".EzDownload-\(UUID().uuidString)").appendingPathExtension(file.url.pathExtension)
+            partial = part
+            defer { try? files.removeItem(at: part); partial = nil }
+            try await move(file.url, to: part)
+            try Task.checkCancellation()
+            urls.append(try moveWithoutOverwriting(part, to: folder, name: fileName(title: file.title, site: item.link.site, id: file.id)))
+        }
         return .done(urls, note: note)
     }
 

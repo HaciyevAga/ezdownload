@@ -12,6 +12,11 @@ func fileName(title: String?, site: Site, id: String) -> String {
     return name.contains { $0 != "-" && $0 != "." } ? name : "\(site.rawValue) \(id)"
 }
 
+/// Moves a file away from the main thread, because a copy to another disk would freeze the window.
+@concurrent func move(_ file: URL, to target: URL) async throws {
+    try FileManager.default.moveItem(at: file, to: target)
+}
+
 /// Moves a file under a free name: "cat.mp4", then "cat 2.mp4", and so on.
 func moveWithoutOverwriting(_ file: URL, to folder: URL, name: String) throws -> URL {
     for number in 1... {

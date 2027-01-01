@@ -20,4 +20,10 @@ cask "ezdownload" do
     "~/Library/Application Support/EzDownload",
     "~/Library/Preferences/io.github.HaciyevAga.EzDownload.plist",
   ]
+
+  caveats <<~EOS
+    EzDownload needs macOS 15.4 or later.
+    macOS blocks it the first time you open it. To allow it, open System Settings,
+    go to Privacy & Security, scroll down, and press Open Anyway.
+  EOS
 end

@@ -11,6 +11,7 @@ check_qjs() { echo "$qjs_sha  build/qjs" | shasum -a 256 -c - >/dev/null 2>&1; }
 mkdir -p build
 check_qjs || curl -fsSL --retry 3 -o build/qjs "$qjs_url"
 check_qjs || { echo "QuickJS download does not match its checksum" >&2; exit 1; }
+chmod +x build/qjs
 
 swift build -c release --arch arm64
 
@@ -18,7 +19,7 @@ app=build/EzDownload.app
 rm -rf "$app" build/EzDownload.zip
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources"
 cp scripts/Info.plist "$app/Contents/Info.plist"
-cp scripts/AppIcon.icns "$app/Contents/Resources/"
+cp scripts/AppIcon.icns packaging/QuickJS-LICENSE.txt "$app/Contents/Resources/"
 cp .build/arm64-apple-macosx/release/EzDownload "$app/Contents/MacOS/"
 install -m 755 build/qjs "$app/Contents/Helpers/qjs"
 

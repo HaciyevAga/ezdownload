@@ -133,6 +133,41 @@ private let first = "https://x.com/a/status/1", second = "https://x.com/a/status
         #expect(try await AVURLAsset(url: target.appending(path: "Cat.mp4")).loadTracks(withMediaType: .audio).count == 1)
     }
 
+    @Test func soundCanComeFromAFileThatAlsoHasPicture() async throws {
+        let downloads = try make(FakeEngine { _, _, folder, _ in
+            let video = try copy("video.mp4", into: folder), whole = folder.appending(path: "2.mp4")
+            try await join(video: video.url, sound: fixtures.appending(path: "sound.m4a"), to: whole)
+            return [video, SavedFile(url: whole, title: "Cat", id: "1", hasVideo: true)]
+        })
+        _ = downloads.add("https://youtu.be/abc")
+        try await settle(downloads)
+        #expect(try savedNames() == ["Cat.mp4"])
+        #expect(try await AVURLAsset(url: target.appending(path: "Cat.mp4")).loadTracks(withMediaType: .audio).count == 1)
+    }
+
+    @Test func twoVideosInOnePostStaySeparate() async throws {
+        let downloads = try make(FakeEngine { _, _, folder, _ in
+            let video = try copy("video.mp4", into: folder), other = folder.appending(path: "2.mp4")
+            try FileManager.default.copyItem(at: video.url, to: other)
+            return [video, SavedFile(url: other, title: "Cat", id: "2", hasVideo: true)]
+        })
+        _ = downloads.add(first)
+        try await settle(downloads)
+        #expect(try savedNames() == ["Cat 2.mp4", "Cat.mp4"])
+    }
+
+    @Test func runningDownloadIsListedFirst() async throws {
+        let engine = FakeEngine { _, _, folder, call in
+            if call == 3 { try await Task.sleep(for: .seconds(30)) }
+            return [try copy("video.mp4", into: folder)]
+        }
+        let downloads = try make(engine)
+        for number in 1...5 { _ = downloads.add("https://x.com/a/status/\(number)") }
+        while engine.calls.count < 3 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(downloads.listed.map(\.link.url.lastPathComponent) == ["3", "4", "5", "2", "1"])
+        downloads.stopAll()
+    }
+
     @Test func silentYouTubeVideoIsSavedAsIs() async throws {
         let downloads = try make(FakeEngine { _, _, folder, _ in [try copy("video.mp4", into: folder)] })
         _ = downloads.add("https://youtu.be/abc")

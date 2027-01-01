@@ -22,10 +22,15 @@ private let instagram = link("https://www.instagram.com/reel/abc")
 
     @Test(arguments: [
         ["--ignore-config"], ["--no-playlist"], ["--playlist-items", "1:20"], ["--match-filters", "!is_live"],
-        ["--js-runtimes", "quickjs:/app/qjs"],
+        ["--js-runtimes", "quickjs:/app/qjs"], ["--no-plugin-dirs"], ["--use-extractors", "default,-generic"],
     ])
     func alwaysPasses(flags: [String]) {
         #expect(arguments(instagram).contains(flags))
+    }
+
+    /// yt-dlp reports success when nothing matches after the comma, so that part must accept any sound there is.
+    @Test func youtubeNeverSkipsTheSound() {
+        #expect(arguments(youtube).contains { $0.hasSuffix(",ba[ext=m4a][audio_channels<=?2]/b[ext=mp4]/ba") })
     }
 
     @Test func qualityAppliesExceptOnInstagram() {
@@ -72,6 +77,9 @@ private let instagram = link("https://www.instagram.com/reel/abc")
         ("ERROR: [youtube] 1: This live event will begin in 3 hours.", .live),
         ("WARNING: something\nERROR: [youtube] 1: This video is unavailable\n", .other("This video is unavailable")),
         ("ERROR: first\nERROR: last one", .other("last one")),
+        ("ERROR: No suitable extractor found for URL https://example.com/a", .noVideo),
+        ("ERROR: [youtube] 1: Requested format is not available. Use --list-formats for a list of available formats", .other("This video isn't offered in a format EzDownload can save.")),
+        ("ERROR: [TikTok] 1: Unable to extract data; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U", .other("Unable to extract data")),
     ])
     func explainsErrors(text: String, expected: DownloadError) {
         #expect(explain(text) == expected)

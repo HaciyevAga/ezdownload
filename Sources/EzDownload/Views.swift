@@ -19,6 +19,15 @@ struct MainView: View {
     }
 }
 
+extension ShapeStyle where Self == Color {
+    /// The system orange is too pale to read on a light window.
+    static var warning: Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .systemOrange : NSColor(srgbRed: 0.66, green: 0.28, blue: 0, alpha: 1)
+        })
+    }
+}
+
 // MARK: - Downloads
 
 struct DownloadsView: View {
@@ -43,7 +52,7 @@ struct DownloadsView: View {
                 .controlSize(.large)
                 .buttonStyle(.borderedProminent)
             }
-            if let message { Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
+            if let message { Text(message).font(.caption).foregroundStyle(.warning).fixedSize(horizontal: false, vertical: true) }
 
             SetupView(setup: downloads.setup) { Task { await downloads.start() } }
 
@@ -51,7 +60,7 @@ struct DownloadsView: View {
                 Divider()
                 ScrollView {
                     VStack(spacing: 10) {
-                        ForEach(downloads.items.reversed()) { item in
+                        ForEach(downloads.listed) { item in
                             RowView(item: item, login: Browser(rawValue: login),
                                     cancel: { downloads.cancel(item.id) },
                                     retry: { downloads.retry(item.id, useLogin: $0) })
@@ -137,7 +146,7 @@ struct SetupView: View {
             ProgressView(value: value) { Text(value < 1 ? "Getting ready: downloading yt-dlp…" : "Getting ready: almost done…").font(.caption) }
         case .failed(let error):
             HStack {
-                Text("Couldn't get yt-dlp. \(error.message(login: nil))").font(.caption).foregroundStyle(.orange)
+                Text("Couldn't get yt-dlp. \(error.message(login: nil))").font(.caption).foregroundStyle(.warning)
                 Spacer()
                 Button("Retry", action: retry)
             }
@@ -159,7 +168,7 @@ struct RowView: View {
                 if case .done(let files, _) = item.state {
                     Button("Show") { NSWorkspace.shared.activateFileViewerSelecting(files) }.buttonStyle(.link)
                 }
-                Button(isPending ? "Cancel" : "Remove from list", systemImage: "xmark", action: cancel)
+                Button(item.isPending ? "Cancel" : "Remove from list", systemImage: "xmark", action: cancel)
                     .labelStyle(.iconOnly).buttonStyle(.borderless)
             }
             switch item.state {
@@ -170,7 +179,7 @@ struct RowView: View {
             case .done(_, let note):
                 Text(note ?? "Done").font(.caption).foregroundStyle(.secondary)
             case .failed(let error):
-                Text(error.message(login: login)).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Text(error.message(login: login)).font(.caption).foregroundStyle(.warning).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("Retry") { retry(false) }
                     if error == .needsLogin, login != nil { Button("Retry with my login") { retry(true) } }
@@ -179,13 +188,6 @@ struct RowView: View {
             }
         }
         .accessibilityElement(children: .contain)
-    }
-
-    private var isPending: Bool {
-        switch item.state {
-        case .waiting, .running: true
-        case .done, .failed: false
-        }
     }
 }
 
