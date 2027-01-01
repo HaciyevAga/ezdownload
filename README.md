@@ -1,16 +1,26 @@
+<div align="center">
+
+<img src=".github/images/icon.png" width="128" alt="">
+
 # EzDownload
 
-Easy video downloads from your Mac's menu bar. Copy a link, click the icon, press one button, and the video lands in Downloads.
-
+Easy video downloads from your Mac's menu bar.<br>
 Works with YouTube, TikTok, Instagram and Twitter/X.
 
-- **Light.** Under 40 MB of memory and no CPU while idle. It never watches your clipboard in the background.
-- **Nothing to set up.** It fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) on first launch and keeps it current.
-- **Video or just the sound.** Pick MP4 (up to 1080p) or MP3 in the window. M4A, WAV and GIF can be added in Settings.
+[Install](#install) · [Settings](#settings) · [Private posts](#private-posts) · [Build it yourself](#build-it-yourself)
 
-Needs macOS 15.4 or later and an Apple Silicon Mac (M1 or newer).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/window-dark.png">
+  <img src=".github/images/window-light.png" width="366" alt="The EzDownload window: a box to paste a link, a choice of MP4 or MP3, a Download from clipboard button, and a list with one video downloading, one waiting and one done.">
+</picture>
+
+</div>
+
+Copy a link, click the icon in the menu bar, press one button, and the video lands in Downloads.
 
 ## Install
+
+Needs macOS 15.4 or later and an Apple Silicon Mac (M1 or newer).
 
 With Homebrew:
 
@@ -24,6 +34,14 @@ Or download `EzDownload.zip` from [Releases](https://github.com/HaciyevAga/ezdow
 
 On first launch EzDownload downloads yt-dlp (about 53 MB). Links you add meanwhile wait in line.
 
+## Features
+
+- **Light.** Under 40 MB of memory and no CPU while idle. It never watches your clipboard in the background.
+- **Nothing to set up.** It fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) on first launch and keeps it current.
+- **Video or just the sound.** Pick MP4 (up to 1080p) or MP3 in the window. M4A, WAV and GIF can be added in Settings.
+
+Not included: playlists, whole profiles, live streams, editing, 4K, and Intel Macs.
+
 ## Settings
 
 | Setting | What it does |
@@ -34,7 +52,7 @@ On first launch EzDownload downloads yt-dlp (about 53 MB). Links you add meanwhi
 | Open at login | Starts EzDownload with your Mac. |
 | Login for private posts | Uses the login from Firefox, Chrome or Safari. Off by default. |
 
-### Private posts
+## Private posts
 
 Choose a browser in Settings. When a post needs a login, press **Retry with my login**. This opens only posts your account can already see.
 
@@ -42,16 +60,15 @@ Sites can ban accounts used this way, for a while or for good. Use it sparingly,
 
 **On macOS 27 and later, macOS blocks this until you allow it, and it does not ask.** When that happens, EzDownload shows an Allow button. Press it, then press Allow in the window that opens.
 
-If that is not enough:
+<details>
+<summary>If that is not enough</summary>
 
 - Firefox or Chrome: open System Settings, go to Privacy & Security, then Files & Folders. Find EzDownload, click the arrow beside it, and turn on your browser.
 - Safari, on every macOS version: open System Settings, go to Privacy & Security, then Full Disk Access. Turn on EzDownload.
 
+</details>
+
 After an update you may need to allow it again. Chrome also asks for your Mac password.
-
-## Not included
-
-Playlists, whole profiles, live streams, editing, 4K, and Intel Macs.
 
 ## Build it yourself
 
