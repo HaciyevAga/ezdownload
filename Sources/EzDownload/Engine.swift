@@ -43,7 +43,7 @@ struct SavedFile: Equatable, Sendable {
 }
 
 enum DownloadError: Error, Equatable {
-    case offline, needsLogin, noVideo, noSound, blocked, live, loginUnreadable, loginBlocked, other(String)
+    case offline, needsLogin, noVideo, noSound, blocked, live, loginUnreadable, loginBlocked, badShareLink, other(String)
 }
 
 enum OutputLine: Equatable, Sendable {
@@ -59,7 +59,7 @@ struct Release: Equatable, Sendable {
 // MARK: - Talking to yt-dlp
 
 func arguments(for link: VideoLink, options: Options, qjs: URL?, folder: URL) -> [String] {
-    let soundOnly = options.format.isSound && link.site == .youtube
+    let soundOnly = link.site.isSoundOnly || options.format.isSound && link.site.isSplit
     var list = [
         "--ignore-config", "--no-plugin-dirs", "--no-playlist", "--playlist-items", "1:20", "--match-filters", "!is_live",
         "--socket-timeout", "20", "--no-warnings", "--no-quiet", "--progress", "--newline", "--progress-delta", "0.5",
@@ -71,18 +71,22 @@ func arguments(for link: VideoLink, options: Options, qjs: URL?, folder: URL) ->
         "--use-extractors", "default,-generic",
     ]
     if let qjs { list += ["--no-js-runtimes", "--js-runtimes", "quickjs:\(qjs.path)"] }
-    // YouTube keeps HD video and sound apart; the comma asks for both as separate files.
+    // YouTube and the other split sites keep video and sound apart; the comma asks for both as separate files.
     // If nothing matches after the comma, yt-dlp still reports success, so any sound is accepted there.
     let picture = "bv[vcodec^=avc1][ext=mp4]/b[ext=mp4]", sound = "ba[ext=m4a][audio_channels<=?2]/b[ext=mp4]"
     let choice = switch options.format {
-    case _ where link.site != .youtube: "b[vcodec^=h264]/b[ext=mp4]/b"
+    case .mp3 where link.site.isSoundOnly: "ba[ext=mp3]/ba[ext=m4a]/ba"  // an MP3 is kept as it is
+    case _ where link.site.isSoundOnly: "ba[ext=m4a]/ba[ext=mp3]/ba"
+    case _ where link.site == .loom: "b[ext=mp4][height>0]/b"  // the one without a size is empty
+    case _ where !link.site.isSplit: "b[vcodec^=h264]/b[ext=mp4]/b"
     case .mp4: "\(picture),\(sound)/ba"
     case .gif: picture
     case .mp3, .m4a, .wav: sound
     }
     list += ["-f", choice]
     // Instagram does not say how big its ready-made files are, so sorting by size would pick at random.
-    if link.site != .instagram { list += ["-S", "res:\(options.format == .gif ? 480 : options.quality)"] }
+    // Elsewhere a plain file ("proto") comes before a stream in pieces, which is slow and has to be repacked.
+    if link.site != .instagram { list += ["-S", "\(link.site == .youtube ? "" : "proto,")res:\(options.format == .gif ? 480 : options.quality)"] }
     if let browser = options.login { list += ["--cookies-from-browser", browser.rawValue] }
     return list + ["--", link.url.absoluteString]
 }
@@ -132,6 +136,12 @@ struct Engine: Sendable {
     let root: URL
     let qjs: URL?
     var home = URL.homeDirectory
+    /// Where a share link ends up.
+    var follow: @Sendable (URL) async throws -> URL = { url in
+        let session = URLSession(configuration: .ephemeral)  // leaves no cookies behind
+        defer { session.invalidateAndCancel() }
+        return try await session.bytes(from: url).1.url ?? url  // only the address matters, so the page itself is not loaded
+    }
 
     private static let program = "yt-dlp_macos"
 
@@ -185,6 +195,7 @@ struct Engine: Sendable {
                   onLine: @escaping @Sendable (OutputLine) -> Void) async throws -> [SavedFile] {
         let versions = installedVersions  // read once: an update may add a newer one at any moment
         guard let version = versions.max() else { throw DownloadError.other("yt-dlp is not installed") }
+        let link = link.isShare ? try link.post(at: await follow(link.url)) : link
         // Downloads run one at a time, so nothing uses an older version any more.
         for name in versions where name != version { try? FileManager.default.removeItem(at: root.appending(path: name)) }
         var files: [SavedFile] = []
@@ -198,8 +209,8 @@ struct Engine: Sendable {
         }
         if result.output.contains("does not pass filter (!is_live)") { throw DownloadError.live }
         // A post mixing photos and videos reports an error for each photo, so saved videos count.
-        // On YouTube an error can mean the sound is missing, so there it always counts.
-        if result.status != 0, files.isEmpty || link.site == .youtube {
+        // On YouTube and the other split sites an error can mean the sound is missing, so there it always counts.
+        if result.status != 0, files.isEmpty || link.site.isSplit {
             let problem = explain(result.errors)
             // yt-dlp says "could not find" for a blocked folder too.
             if problem == .loginUnreadable, options.login?.access(home: home) == .blocked { throw DownloadError.loginBlocked }

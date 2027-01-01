@@ -67,6 +67,44 @@ func wholeVideo(in folder: URL) async throws -> URL {
         #expect(try await sound(try await convert(file, to: .m4a, lame: lame).url).format == kAudioFormatMPEG4AAC)
     }
 
+    private func fixture(_ name: String, savedAs new: String) throws -> URL {
+        let file = try temporaryFolder().appending(path: new)
+        try FileManager.default.copyItem(at: fixtures.appending(path: name), to: file)
+        return file
+    }
+
+    /// yt-dlp names a saved stream .mp4 although it is not one, and then macOS can't open it.
+    @Test(arguments: [("stream.ts", 1), ("silent.ts", 0)]) func aStreamBecomesARealMP4(name: String, sounds: Int) async throws {
+        let result = try await convert(try fixture(name, savedAs: "1.mp4"), to: .mp4, lame: lame)
+        #expect(result.url.pathExtension == "mp4")
+        #expect(try Data(contentsOf: result.url)[4..<8] == Data("ftyp".utf8))
+        let asset = AVURLAsset(url: result.url)
+        #expect(try await asset.loadTracks(withMediaType: .video).count == 1)
+        #expect(try await asset.loadTracks(withMediaType: .audio).count == sounds)
+        #expect((0.9...1.2).contains(try await asset.load(.duration).seconds))
+    }
+
+    @Test(arguments: [Format.m4a, .wav, .gif]) func aStreamCanBecomeOtherFormats(format: Format) async throws {
+        let result = try await convert(try fixture("stream.ts", savedAs: "1.mp4"), to: format, lame: lame)
+        #expect(result.url.pathExtension == format.rawValue)
+        #expect(try Data(contentsOf: result.url).count > 1000)
+    }
+
+    @Test func anMP3IsKeptAsItIs() async throws {
+        let file = try fixture("sound.mp3", savedAs: "1.mp3")
+        // An encoder that always fails shows that nothing is encoded again.
+        #expect(try await convert(file, to: .mp3, lame: URL(filePath: "/usr/bin/false")).url == file)
+    }
+
+    @Test(arguments: [(Format.m4a, kAudioFormatMPEG4AAC), (.wav, kAudioFormatLinearPCM)])
+    func anMP3CanBecomeOtherSound(format: Format, kind: AudioFormatID) async throws {
+        let result = try await convert(try fixture("sound.mp3", savedAs: "1.mp3"), to: format, lame: lame)
+        #expect(result.url.pathExtension == format.rawValue)
+        let sound = try await sound(result.url)
+        #expect(sound.format == kind)
+        #expect((0.9...1.2).contains(sound.seconds))
+    }
+
     @Test(arguments: [Format.mp3, .m4a, .wav]) func aSilentVideoHasNoSoundToSave(format: Format) async throws {
         await #expect(throws: DownloadError.noSound) {
             try await convert(fixtures.appending(path: "video.mp4"), to: format, lame: lame)

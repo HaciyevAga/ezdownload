@@ -6,7 +6,7 @@ cask "ezdownload" do
 
   url "https://github.com/HaciyevAga/ezdownload/releases/download/v#{version}/EzDownload.zip"
   name "EzDownload"
-  desc "Menu bar video downloader for YouTube, TikTok, Instagram and Twitter"
+  desc "Menu bar video downloader for YouTube, TikTok, Instagram and other sites"
   homepage "https://github.com/HaciyevAga/ezdownload"
 
   depends_on arch: :arm64

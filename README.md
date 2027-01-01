@@ -5,9 +5,9 @@
 # EzDownload
 
 Easy video downloads from your Mac's menu bar.<br>
-Works with YouTube, TikTok, Instagram and Twitter/X.
+Works with YouTube, TikTok, Instagram, Twitter/X, Facebook and [18 more sites](#sites).
 
-[Install](#install) · [Settings](#settings) · [Private posts](#private-posts) · [Build it yourself](#build-it-yourself)
+[Sites](#sites) · [Install](#install) · [Settings](#settings) · [Private posts](#private-posts) · [Build it yourself](#build-it-yourself)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/images/window-dark.png">
@@ -41,6 +41,18 @@ On first launch EzDownload downloads yt-dlp (about 53 MB). Links you add meanwhi
 - **Video or just the sound.** Pick MP4 (up to 1080p) or MP3 in the window. M4A, WAV and GIF can be added in Settings.
 
 Not included: playlists, whole profiles, live streams, editing, 4K, and Intel Macs.
+
+## Sites
+
+| | |
+|---|---|
+| Social | YouTube, TikTok, Instagram, Twitter/X, Facebook, Reddit, Pinterest, Bluesky, LinkedIn, Telegram (public channels) |
+| Video | Twitch and Kick clips, Dailymotion, Bilibili, Odysee, Streamable, Imgur, Loom, TED |
+| Sound | SoundCloud, Bandcamp, Mixcloud, Apple Podcasts |
+
+Share links such as `fb.watch`, `pin.it` and `redd.it` work too. Sound sites have no video, so MP4 saves an MP3 there. Reddit usually asks for a login, even for public posts: see [Private posts](#private-posts).
+
+Sites change often, so one may stop working until yt-dlp is updated. EzDownload looks for updates once a day.
 
 ## Settings
 
@@ -79,7 +91,7 @@ scripts/build-app.sh       # makes build/EzDownload.app and build/EzDownload.zip
 swift test                 # fast tests, no network; the MP3 tests need build/lame from the step above
 ```
 
-Real downloads from all four sites:
+Real downloads from almost every site:
 
 ```sh
 EZ_LIVE=1 EZ_QJS="$PWD/build/qjs" swift test --filter LiveTests
@@ -87,6 +99,6 @@ EZ_LIVE=1 EZ_QJS="$PWD/build/qjs" swift test --filter LiveTests
 
 ## Please note
 
-Download only videos you have the right to save. EzDownload is not connected to YouTube, TikTok, Instagram or Twitter/X.
+Download only videos you have the right to save. EzDownload is not connected to any of the sites it works with.
 
 MIT license. Includes [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT) and, as a separate program, the unmodified [LAME 4.1](https://lame.sourceforge.io/) MP3 encoder (LGPL, source attached to each [release](https://github.com/HaciyevAga/ezdownload/releases)). yt-dlp is downloaded separately under its own license.

@@ -82,10 +82,12 @@ extension Engine: Downloading {}
     func add(_ text: String, as format: Format = .mp4) -> String? {
         switch findLink(in: text) {
         case .none:
-            return "No YouTube, TikTok, Instagram or Twitter link found."
+            return "No link from a supported site found."
         case .notAVideo(let site):
-            return "That \(site.rawValue) link isn't a single video. Open the video and copy its link."
+            let kind = site.isSoundOnly ? "track" : site == .twitch || site == .kick ? "clip" : "video"
+            return "That \(site.rawValue) link isn't a single \(kind). Open the \(kind) and copy its link."
         case .video(let link):
+            let format = link.site.isSoundOnly && !format.isSound ? .mp3 : format
             if items.contains(where: { $0.link == link && $0.format == format && $0.isPending }) { return "That video is already in the list." }
             items.append(Item(link: link, format: format))
             runNext()
@@ -154,7 +156,7 @@ extension Engine: Downloading {}
         var saved = try await engine.download(item.link, options: Options(quality: quality > 0 ? quality : 1080, login: login, format: item.format), into: work) { line in
             Task { @MainActor in self.show(line, for: item.id) }
         }
-        if item.link.site == .youtube, saved.count == 2 {  // the picture, then the sound
+        if item.link.site.isSplit, saved.count == 2, saved[0].id == saved[1].id {  // the picture, then the sound
             let video = saved[0], joined = work.appending(path: "joined.mp4")
             try await join(video: video.url, sound: saved[1].url, to: joined)
             saved = [SavedFile(url: joined, title: video.title, id: video.id, hasVideo: true)]
