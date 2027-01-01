@@ -51,13 +51,14 @@ private func chosen(_ links: [String]) -> [String] {
         guard case .video(let link) = findLink(in: text) else { fatalError() }
         let engine = try await Self.engine.value, folder = try temporaryFolder()
         let files = try await engine.download(link, options: Options(quality: 144), into: folder) { _ in }
-        var result = try await unpackStream(try #require(files.first { $0.hasVideo }?.url))
+        var result = try #require(files.first { $0.hasVideo }?.url)
         if let sound = files.first(where: { !$0.hasVideo })?.url {
             let joined = folder.appending(path: "joined.mp4")
             try await join(video: result, sound: sound, to: joined)
             result = joined
         }
-        let asset = AVURLAsset(url: result)
+        let asset = AVURLAsset(url: try await convert(result, to: .mp4, lame: lame).url)
+        #expect(try await asset.load(.isPlayable))
         #expect(try await asset.loadTracks(withMediaType: .video).count == 1)
         #expect(try await asset.loadTracks(withMediaType: .audio).count == 1)
     }

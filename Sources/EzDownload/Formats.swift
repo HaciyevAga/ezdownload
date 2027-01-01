@@ -37,7 +37,8 @@ enum Format: String, CaseIterable, Sendable {
 func convert(_ file: URL, to format: Format, lame: URL, gifSeconds: Double = 15) async throws -> (url: URL, note: String?) {
     func output(_ format: Format) -> URL { file.deletingPathExtension().appendingPathExtension("new.\(format.rawValue)") }
 
-    let file = try await unpackStream(file)
+    var file = try await unpackStream(file)
+    if !format.isSound { file = try await makePlayable(file) }
     if format == .mp4 || format == .mp3 && file.pathExtension == "mp3" { return (file, nil) }
     if format == .gif {
         let isCut = try await makeGIF(from: file, to: output(.gif), seconds: gifSeconds)
