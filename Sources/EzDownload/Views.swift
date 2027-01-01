@@ -233,6 +233,7 @@ extension DownloadError {
         case .live: "Live streams can't be downloaded."
         case .loginUnreadable: "There's no \(browser) login on this Mac. Choose another browser in Settings."
         case .loginBlocked: "macOS is blocking the login. Choose a browser in Settings."
+        case .badShareLink: "This share link didn't lead to a video. Open the post in your browser and copy its address."
         case .other(let text): text
         }
     }

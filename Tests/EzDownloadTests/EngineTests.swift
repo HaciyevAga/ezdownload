@@ -10,6 +10,9 @@ private func link(_ text: String) -> VideoLink {
 
 private let youtube = link("https://www.youtube.com/watch?v=abc")
 private let instagram = link("https://www.instagram.com/reel/abc")
+private let reddit = link("https://www.reddit.com/r/a/comments/abc/")
+private let pinterest = link("https://www.pinterest.com/pin/1/")
+private let bandcamp = link("https://a.bandcamp.com/track/b")
 
 @Suite struct ArgumentTests {
     private func arguments(_ link: VideoLink, _ options: Options = Options()) -> [String] {
@@ -48,6 +51,33 @@ private let instagram = link("https://www.instagram.com/reel/abc")
 
     @Test(arguments: Format.allCases) func otherSitesGiveOneFileWithBoth(format: Format) {
         #expect(arguments(instagram, Options(format: format)).contains(["-f", "b[vcodec^=h264]/b[ext=mp4]/b"]))
+    }
+
+    @Test(arguments: ["https://www.reddit.com/r/a/comments/abc/", "https://www.bilibili.com/video/BV1"])
+    func splitSitesGivePictureAndSoundLikeYouTube(text: String) {
+        for format in Format.allCases {
+            let options = Options(format: format), list = arguments(link(text), options)
+            #expect(list[list.firstIndex(of: "-f")! + 1] == arguments(youtube, options)[arguments(youtube, options).firstIndex(of: "-f")! + 1])
+        }
+    }
+
+    /// An MP3 is kept as it is, so it is the first choice when an MP3 was asked for.
+    @Test(arguments: [(Format.mp3, "ba[ext=mp3]/ba[ext=m4a]/ba"), (.m4a, "ba[ext=m4a]/ba[ext=mp3]/ba"), (.wav, "ba[ext=m4a]/ba[ext=mp3]/ba")])
+    func soundSitesGiveOnlySound(format: Format, choice: String) {
+        let list = arguments(bandcamp, Options(format: format))
+        #expect(list.contains(["-f", choice]))
+        #expect(list.contains { $0.hasPrefix("download:EZP") && $0.hasSuffix(" sound") })
+    }
+
+    /// Loom lists a stream without a size that turns out to be empty.
+    @Test func loomSkipsItsEmptyStream() {
+        #expect(arguments(link("https://www.loom.com/share/a")).contains(["-f", "b[ext=mp4][height>0]/b"]))
+    }
+
+    /// A plain file downloads faster than a stream in pieces, and needs no repacking.
+    @Test func plainFilesComeBeforeStreams() {
+        #expect(arguments(pinterest, Options(quality: 480)).contains(["-S", "proto,res:480"]))
+        #expect(arguments(reddit, Options(quality: 720)).contains(["-S", "proto,res:720"]))
     }
 
     @Test func qualityAppliesExceptOnInstagram() {
@@ -95,6 +125,9 @@ private let instagram = link("https://www.instagram.com/reel/abc")
         ("ERROR: [youtube] 1: This live event will begin in 3 hours.", .live),
         ("WARNING: something\nERROR: [youtube] 1: This video is unavailable\n", .other("This video is unavailable")),
         ("ERROR: first\nERROR: last one", .other("last one")),
+        ("ERROR: [Reddit] 6rrwyj: Account authentication is required. Use --cookies-from-browser or --cookies for the authentication.", .needsLogin),
+        ("ERROR: [facebook] 1: No video found. Check if this post is accessible in your browser without being logged-in.", .needsLogin),
+        ("ERROR: [Pinterest] 1: No video formats found!; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= ,", .noVideo),
         ("ERROR: No suitable extractor found for URL https://example.com/a", .noVideo),
         ("ERROR: [youtube] 1: Requested format is not available. Use --list-formats for a list of available formats", .other("This video isn't offered in a format EzDownload can save.")),
         ("ERROR: [TikTok] 1: Unable to extract data; please report this issue on  https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template. Confirm you are on the latest version using  yt-dlp -U", .other("Unable to extract data")),
@@ -229,10 +262,23 @@ private let instagram = link("https://www.instagram.com/reel/abc")
     echo 'EZF {"filepath":"/t/1.mp4","id":"a"}'; echo 'ERROR: HTTP Error 403: Forbidden' >&2; exit 1
     """#
 
-    @Test func youtubeVideoWithoutItsSoundIsAnError() async throws {
+    @Test(arguments: [youtube, reddit]) func aVideoWithoutItsSoundIsAnError(link: VideoLink) async throws {
         let engine = try engine(script: Self.savesOneThenFails)
         await #expect(throws: DownloadError.blocked) {
-            try await engine.download(youtube, options: Options(), into: try temporaryFolder()) { _ in }
+            try await engine.download(link, options: Options(), into: try temporaryFolder()) { _ in }
+        }
+    }
+
+    @Test func aShareLinkIsFollowedBeforeYtDlpStarts() async throws {
+        var engine = try engine(script: #"for last; do :; done; echo "EZF {\"filepath\":\"/t/1.mp4\",\"id\":\"$last\"}""#)
+        engine.follow = { _ in URL(string: "https://www.facebook.com/reel/1")! }
+        let share = link("https://fb.watch/abc/")
+        let files = try await engine.download(share, options: Options(), into: try temporaryFolder()) { _ in }
+        #expect(files.map(\.id) == ["https://www.facebook.com/reel/1"])
+
+        engine.follow = { _ in URL(string: "https://evil.com/")! }
+        await #expect(throws: DownloadError.badShareLink) {
+            try await engine.download(share, options: Options(), into: try temporaryFolder()) { _ in }
         }
     }
 

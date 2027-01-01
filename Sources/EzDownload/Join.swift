@@ -8,13 +8,14 @@ import AVFoundation
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 }
 
-/// Puts one video track and one sound track into a single MP4, or the sound alone into an M4A, without re-encoding.
+/// Puts one video track and one sound track into a single MP4, or either alone into an MP4 or M4A, without re-encoding.
 /// AVAssetExportSession is simpler but fails on YouTube's fragmented files.
-@MediaWork func join(video: URL?, sound: URL, to output: URL) async throws {
+@MediaWork func join(video: URL?, sound: URL?, to output: URL) async throws {
     do {
         let writer = try AVAssetWriter(outputURL: output, fileType: video == nil ? .m4a : .mp4)
-        var tracks = [try await openTrack(in: sound, type: .audio, for: writer)]
-        if let video { tracks.insert(try await openTrack(in: video, type: .video, for: writer), at: 0) }
+        var tracks: [OpenTrack] = []
+        if let video { tracks.append(try await openTrack(in: video, type: .video, for: writer)) }
+        if let sound { tracks.append(try await openTrack(in: sound, type: .audio, for: writer)) }
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         writer.startSession(atSourceTime: .zero)
 
@@ -43,6 +44,21 @@ import AVFoundation
     }
 }
 
+/// Some sites only offer a stream. yt-dlp saves one as a transport stream named .mp4, which macOS can't open.
+/// Under its real name macOS can, and the tracks move into a real MP4. Other files are returned as they are.
+func unpackStream(_ file: URL) async throws -> URL {
+    let handle = try FileHandle(forReadingFrom: file)
+    defer { try? handle.close() }
+    // A transport stream is made of 188-byte packets that each start with the same byte.
+    guard let start = try handle.read(upToCount: 189), start.count == 189, start.first == 0x47, start.last == 0x47 else { return file }
+    let name = file.deletingPathExtension(), stream = name.appendingPathExtension("ts"), output = name.appendingPathExtension("mp4")
+    if stream != file { try FileManager.default.moveItem(at: file, to: stream) }
+    defer { try? FileManager.default.removeItem(at: stream) }
+    let isSilent = try await AVURLAsset(url: stream).loadTracks(withMediaType: .audio).isEmpty
+    try await join(video: stream, sound: isSilent ? nil : stream, to: output)
+    return output
+}
+
 private struct OpenTrack {
     let reader: AVAssetReader, source: AVAssetReaderTrackOutput, input: AVAssetWriterInput
 }
@@ -56,6 +72,7 @@ private struct OpenTrack {
     source.alwaysCopiesSampleData = false
     reader.add(source)
     let input = AVAssetWriterInput(mediaType: type, outputSettings: nil, sourceFormatHint: format)
+    guard writer.canAdd(input) else { throw CocoaError(.fileReadUnknown) }  // adding it anyway would crash the app
     writer.add(input)
     guard reader.startReading() else { throw reader.error ?? CocoaError(.fileReadUnknown) }
     return OpenTrack(reader: reader, source: source, input: input)

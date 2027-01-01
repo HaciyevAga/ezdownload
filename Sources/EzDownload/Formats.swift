@@ -37,19 +37,27 @@ enum Format: String, CaseIterable, Sendable {
 func convert(_ file: URL, to format: Format, lame: URL, gifSeconds: Double = 15) async throws -> (url: URL, note: String?) {
     func output(_ format: Format) -> URL { file.deletingPathExtension().appendingPathExtension("new.\(format.rawValue)") }
 
-    if format == .mp4 { return (file, nil) }
+    let file = try await unpackStream(file)
+    if format == .mp4 || format == .mp3 && file.pathExtension == "mp3" { return (file, nil) }
     if format == .gif {
         let isCut = try await makeGIF(from: file, to: output(.gif), seconds: gifSeconds)
         return (output(.gif), isCut ? "GIF of the first \(Int(gifSeconds)) seconds." : nil)
     }
 
     guard try await !AVURLAsset(url: file).loadTracks(withMediaType: .audio).isEmpty else { throw DownloadError.noSound }
-    try await join(video: nil, sound: file, to: output(.m4a))
+    // Only the sound of an MP4 or M4A fits into an M4A as it is. Sound sites also give MP3, which has to be encoded again.
+    var source = file
+    if ["mp4", "m4a", "mov"].contains(file.pathExtension) {
+        source = output(.m4a)
+        try await join(video: nil, sound: file, to: source)
+    } else if format == .m4a {
+        try await runOrThrow(URL(filePath: "/usr/bin/afconvert"), ["-f", "m4af", "-d", "aac", file.path, output(.m4a).path])
+    }
     if format == .m4a { return (output(.m4a), nil) }
 
     // macOS can read MP3 but not write it, so LAME does that, and LAME needs a WAV.
     // ponytail: the WAV takes 10 MB a minute until the MP3 is done; pipe the sound into LAME if that ever matters.
-    try await runOrThrow(URL(filePath: "/usr/bin/afconvert"), ["-f", "WAVE", "-d", "LEI16", output(.m4a).path, output(.wav).path])
+    try await runOrThrow(URL(filePath: "/usr/bin/afconvert"), ["-f", "WAVE", "-d", "LEI16", source.path, output(.wav).path])
     if format == .wav { return (output(.wav), nil) }
     try await runOrThrow(lame, ["--quiet", "-V", "2", output(.wav).path, output(.mp3).path])
     return (output(.mp3), nil)

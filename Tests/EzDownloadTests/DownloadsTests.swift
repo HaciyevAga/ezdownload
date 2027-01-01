@@ -203,6 +203,50 @@ private let first = "https://x.com/a/status/1", second = "https://x.com/a/status
         downloads.stopAll()
     }
 
+    private func hasSound(_ name: String) async throws -> Bool {
+        try await !AVURLAsset(url: target.appending(path: name)).loadTracks(withMediaType: .audio).isEmpty
+    }
+
+    @Test(arguments: ["https://youtu.be/abc", "https://www.reddit.com/r/a/comments/abc/", "https://www.bilibili.com/video/BV1"])
+    func pictureAndSoundAreJoined(text: String) async throws {
+        let downloads = try make(FakeEngine { _, _, folder, _ in
+            [try copy("video.mp4", into: folder), try copy("sound.m4a", into: folder, hasVideo: false)]
+        })
+        _ = downloads.add(text)
+        try await settle(downloads)
+        #expect(try savedNames() == ["Cat.mp4"])
+        #expect(try await hasSound("Cat.mp4"))
+    }
+
+    /// Two silent videos in one Reddit post are two files, not a picture and its sound.
+    @Test func twoVideosInOnePostStayApart() async throws {
+        let downloads = try make(FakeEngine { _, _, folder, _ in
+            let first = try copy("video.mp4", into: folder), other = folder.appending(path: "2.mp4")
+            try FileManager.default.copyItem(at: first.url, to: other)
+            return [first, SavedFile(url: other, title: "Dog", id: "2", hasVideo: true)]
+        })
+        _ = downloads.add("https://www.reddit.com/r/a/comments/abc/")
+        try await settle(downloads)
+        #expect(try savedNames() == ["Cat.mp4", "Dog.mp4"])
+    }
+
+    @Test(arguments: [(Format.mp4, Format.mp3), (.gif, .mp3), (.mp3, .mp3), (.m4a, .m4a)])
+    func soundSitesNeverSaveVideo(asked: Format, saved: Format) async throws {
+        let engine = FakeEngine { _, _, folder, _ in [try copy("sound.mp3", into: folder, hasVideo: false)] }
+        let downloads = try make(engine)
+        #expect(downloads.add("https://a.bandcamp.com/track/b", as: asked) == nil)
+        #expect(downloads.add("https://a.bandcamp.com/track/b", as: saved) != nil)
+        try await settle(downloads)
+        #expect(engine.calls.map(\.format) == [saved])
+        #expect(try savedNames() == ["Cat.\(saved.rawValue)"])
+    }
+
+    @Test(arguments: [("https://www.twitch.tv/riotgames", "clip"), ("https://kick.com/xqc", "clip"), ("https://soundcloud.com/ethmusic", "track"), ("https://x.com/name", "video")])
+    func saysWhatKindOfLinkIsNeeded(text: String, word: String) throws {
+        let message = try #require(try make(FakeEngine { _, _, _, _ in [] }).add(text))
+        #expect(message.contains("single \(word)"))
+    }
+
     @Test func silentYouTubeVideoIsSavedAsIs() async throws {
         let downloads = try make(FakeEngine { _, _, folder, _ in [try copy("video.mp4", into: folder)] })
         _ = downloads.add("https://youtu.be/abc")
