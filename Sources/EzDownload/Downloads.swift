@@ -14,6 +14,7 @@ extension Engine: Downloading {}
 /// The list of downloads. Runs one at a time and keeps yt-dlp installed and current.
 @MainActor @Observable final class Downloads {
     enum State: Equatable { case waiting, running(Double), done([URL], note: String?), failed(DownloadError) }
+    enum News { case saved, failed }
     enum Setup: Equatable { case ready, installing(Double), failed(DownloadError) }
 
     struct Item: Identifiable {
@@ -26,8 +27,8 @@ extension Engine: Downloading {}
 
     private(set) var items: [Item] = []
     private(set) var setup: Setup
-    /// A download finished since the window was last open.
-    var hasNews = false
+    /// How the latest download ended, until the window is opened.
+    var news: News?
 
     private let engine: any Downloading
     private let defaults: UserDefaults
@@ -99,8 +100,11 @@ extension Engine: Downloading {}
         runNext()
     }
 
-    /// Stops yt-dlp right away, for when the app quits.
-    func stopAll() { current?.task.cancel() }
+    /// Stops yt-dlp and removes partial files right away, for when the app quits.
+    func stopAll() {
+        current?.task.cancel()
+        try? FileManager.default.removeItem(at: workFolder)
+    }
 
     // MARK: - Running
 
@@ -111,7 +115,7 @@ extension Engine: Downloading {}
             let state = await run(next)
             if !Task.isCancelled {
                 change(next.id) { $0.state = state }
-                hasNews = true
+                if case .done = state { news = .saved } else { news = .failed }
             }
             current = nil
             updateIfDue()

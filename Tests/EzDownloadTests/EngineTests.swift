@@ -103,6 +103,13 @@ private let instagram = link("https://www.instagram.com/reel/abc")
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["2026.12.12"])
     }
 
+    @Test func clearsWhatAnInterruptedInstallLeftBehind() async throws {
+        let root = try temporaryFolder(), leftover = root.appending(path: ".new-old")
+        try FileManager.default.createDirectory(at: leftover, withIntermediateDirectories: true)
+        try await Engine(root: root, qjs: nil).install(try release("2026.01.01", prints: "2026.01.01")) { _ in }
+        #expect(!FileManager.default.fileExists(atPath: leftover.path))
+    }
+
     @Test func refusesAWrongChecksum() async throws {
         let engine = Engine(root: try temporaryFolder(), qjs: nil)
         let bad = try release("2026.01.01", prints: "2026.01.01", sha256: String(repeating: "0", count: 64))

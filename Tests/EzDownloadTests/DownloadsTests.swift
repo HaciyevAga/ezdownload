@@ -150,9 +150,11 @@ private let first = "https://x.com/a/status/1", second = "https://x.com/a/status
         _ = downloads.add(first)
         try await settle(downloads)
         #expect(downloads.items[0].state == .failed(.needsLogin))
+        #expect(downloads.news == .failed)
         downloads.retry(downloads.items[0].id, useLogin: true)
         try await settle(downloads)
         #expect(engine.calls == [Options(quality: 720), Options(quality: 720, login: .firefox)])
+        #expect(downloads.news == .saved)
         #expect(try savedNames() == ["Cat.mp4"])
     }
 
@@ -200,5 +202,28 @@ private let first = "https://x.com/a/status/1", second = "https://x.com/a/status
         #expect(downloads.setup == .ready)
         try await settle(downloads)
         #expect(try savedNames() == ["Cat.mp4"])
+    }
+
+    @Test func quittingRemovesPartialFilesAtOnce() async throws {
+        let engine = FakeEngine { _, _, folder, _ in
+            _ = try copy("video.mp4", into: folder)
+            try await Task.sleep(for: .seconds(30))
+            return []
+        }
+        let downloads = try make(engine)
+        _ = downloads.add(first)
+        while engine.folders.first.map({ !FileManager.default.fileExists(atPath: $0.appending(path: "video.mp4").path) }) ?? true {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        downloads.stopAll()
+        #expect(!FileManager.default.fileExists(atPath: engine.folders[0].path))
+    }
+
+    @Test func startClearsLeftoversFromACrash() async throws {
+        let work = try temporaryFolder(), leftover = work.appending(path: "old.part")
+        try Data("x".utf8).write(to: leftover)
+        let downloads = Downloads(engine: FakeEngine { _, _, _, _ in [] }, defaults: defaults, downloadsFolder: target, workFolder: work)
+        await downloads.start()
+        #expect(!FileManager.default.fileExists(atPath: leftover.path))
     }
 }

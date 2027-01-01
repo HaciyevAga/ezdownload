@@ -123,6 +123,9 @@ struct Engine: Sendable {
         guard Self.isVersion(release.version) else { throw DownloadError.other("Unexpected yt-dlp version name") }
         let files = FileManager.default
         try files.createDirectory(at: root, withIntermediateDirectories: true)
+        for name in try files.contentsOfDirectory(atPath: root.path) where name.hasPrefix(".new-") {
+            try? files.removeItem(at: root.appending(path: name))  // from an install cut short by quitting
+        }
         let fresh = root.appending(path: ".new-\(UUID().uuidString)"), zip = fresh.appendingPathExtension("zip")
         defer { for leftover in [fresh, zip] { try? files.removeItem(at: leftover) } }
 
