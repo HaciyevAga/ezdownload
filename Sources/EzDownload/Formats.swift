@@ -11,6 +11,17 @@ enum Format: String, CaseIterable, Sendable {
     var name: String { rawValue.uppercased() }
     var isSound: Bool { self == .mp3 || self == .m4a || self == .wav }
 
+    /// Shown in Settings.
+    var detail: String {
+        switch self {
+        case .mp4: "MP4: video"
+        case .mp3: "MP3: sound"
+        case .m4a: "M4A: sound, original quality"
+        case .wav: "WAV: sound for editing, large files"
+        case .gif: "GIF: first 15 seconds, no sound"
+        }
+    }
+
     /// `added` is how Settings remembers the extra formats: "gif,m4a".
     static func shown(added: String) -> [Format] {
         let names = added.split(separator: ",")
@@ -60,10 +71,13 @@ private func runOrThrow(_ program: URL, _ arguments: [String]) async throws {
 
     let step = 0.08  // GIF counts time in hundredths of a second
     let times = stride(from: 0, to: min(length, seconds), by: step).map { CMTime(seconds: $0, preferredTimescale: 600) }
-    var frames: [CGImage] = []
-    for await frame in generator.images(for: times) {
+    // YouTube's files claim twice their real length, so one more picture is asked for: only a longer video has it.
+    let end = CMTime(seconds: seconds, preferredTimescale: 600)
+    var frames: [CGImage] = [], isCut = false
+    for await frame in generator.images(for: times + [end]) {
         try Task.checkCancellation()
-        if let image = try? frame.image { frames.append(image) }
+        guard let image = try? frame.image else { continue }
+        if frame.requestedTime == end { isCut = true } else { frames.append(image) }
     }
     guard !frames.isEmpty, let gif = CGImageDestinationCreateWithURL(output as CFURL, UTType.gif.identifier as CFString, frames.count, nil)
     else { throw CocoaError(.fileReadCorruptFile) }
@@ -72,5 +86,5 @@ private func runOrThrow(_ program: URL, _ arguments: [String]) async throws {
         CGImageDestinationAddImage(gif, frame, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: step]] as CFDictionary)
     }
     guard CGImageDestinationFinalize(gif) else { throw CocoaError(.fileWriteUnknown) }
-    return length > seconds
+    return isCut
 }

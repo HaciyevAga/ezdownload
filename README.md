@@ -6,7 +6,7 @@ Works with YouTube, TikTok, Instagram and Twitter/X.
 
 - **Light.** Under 40 MB of memory and no CPU while idle. It never watches your clipboard in the background.
 - **Nothing to set up.** It fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) on first launch and keeps it current.
-- **Plays everywhere.** Saves MP4 files, up to 1080p.
+- **Video or just the sound.** Pick MP4 (up to 1080p) or MP3 in the window. M4A, WAV and GIF can be added in Settings.
 
 Needs macOS 15.4 or later and an Apple Silicon Mac (M1 or newer).
 
@@ -29,6 +29,7 @@ On first launch EzDownload downloads yt-dlp (about 53 MB). Links you add meanwhi
 | Setting | What it does |
 |---|---|
 | Quality | 1080p, 720p or 480p. TikTok and Instagram often offer only one size. |
+| More formats | Adds M4A, WAV or GIF beside MP4 and MP3. A GIF holds the first 15 seconds, without sound. |
 | Save to | Downloads, or any folder. |
 | Open at login | Starts EzDownload with your Mac. |
 | Login for private posts | Uses the login from Firefox, Chrome or Safari. Off by default. |
@@ -57,8 +58,8 @@ Playlists, whole profiles, live streams, editing, 4K, and Intel Macs.
 You need Xcode 26 or later.
 
 ```sh
-swift test                 # fast tests, no network
 scripts/build-app.sh       # makes build/EzDownload.app and build/EzDownload.zip
+swift test                 # fast tests, no network; the MP3 tests need build/lame from the step above
 ```
 
 Real downloads from all four sites:
@@ -71,4 +72,4 @@ EZ_LIVE=1 EZ_QJS="$PWD/build/qjs" swift test --filter LiveTests
 
 Download only videos you have the right to save. EzDownload is not connected to YouTube, TikTok, Instagram or Twitter/X.
 
-MIT license. Includes [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT). yt-dlp is downloaded separately under its own license.
+MIT license. Includes [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT) and, as a separate program, the unmodified [LAME 4.1](https://lame.sourceforge.io/) MP3 encoder (LGPL, [source](https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz)). yt-dlp is downloaded separately under its own license.

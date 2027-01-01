@@ -102,4 +102,20 @@ func wholeVideo(in folder: URL) async throws -> URL {
         #expect(CGImageSourceGetCount(gif) == 5)
         #expect(result.note != nil)
     }
+
+    /// YouTube's files claim twice their real length. Writing the length into this field does the same to the fixture.
+    @Test func aVideoThatClaimsToBeLongerIsNotCalledCut() async throws {
+        let file = try silentVideo()
+        var data = try Data(contentsOf: file)
+        let field = try #require(data.range(of: Data("mdhd".utf8))).lowerBound + 16  // time scale, then length
+        let scale = data[field..<field + 4].reduce(0) { $0 << 8 | UInt32($1) }
+        withUnsafeBytes(of: (scale * 17 / 15).bigEndian) { data.replaceSubrange(field + 4..<field + 8, with: $0) }
+        try data.write(to: file)
+        #expect(try await AVURLAsset(url: file).load(.duration).seconds > 2)
+
+        let result = try await convert(file, to: .gif, lame: lame, gifSeconds: 1.5)
+        #expect(result.note == nil)
+        let gif = try #require(CGImageSourceCreateWithURL(result.url as CFURL, nil))
+        #expect(CGImageSourceGetCount(gif) == 15)
+    }
 }

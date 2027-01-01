@@ -37,12 +37,24 @@ struct DownloadsView: View {
     @State private var message: String?
     @State private var clipboard = Clipboard.empty
     @AppStorage("login") private var login = ""
+    @AppStorage("format") private var lastFormat = Format.mp4
+    @AppStorage("addedFormats") private var added = ""
+
+    private var formats: [Format] { Format.shown(added: added) }
+    /// The last choice, unless it was turned off in Settings since.
+    private var format: Format { formats.contains(lastFormat) ? lastFormat : .mp4 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             TextField("Paste link…", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .onSubmit { if add(text) { text = "" } }
+
+            Picker("Save as", selection: Binding(get: { format }, set: { lastFormat = $0 })) {
+                ForEach(formats, id: \.self) { Text($0.name) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(clipboard.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -101,7 +113,7 @@ struct DownloadsView: View {
     }
 
     @discardableResult private func add(_ text: String) -> Bool {
-        message = downloads.add(text)
+        message = downloads.add(text, as: format)
         return message == nil
     }
 }
@@ -165,6 +177,7 @@ struct RowView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(item.title ?? item.link.short).lineLimit(1).truncationMode(.middle)
+                Text(item.format.name).font(.caption2).foregroundStyle(.secondary)
                 Spacer()
                 if case .done(let files, _) = item.state {
                     Button("Show") { NSWorkspace.shared.activateFileViewerSelecting(files) }.buttonStyle(.link)
@@ -176,7 +189,7 @@ struct RowView: View {
             case .waiting:
                 Text("Waiting").font(.caption).foregroundStyle(.secondary)
             case .running(let value):
-                ProgressView(value: value) { Text(value > 0 ? value.formatted(.percent.precision(.fractionLength(0))) : "Starting…").font(.caption).monospacedDigit() }
+                ProgressView(value: value) { Text(Self.progress(value)).font(.caption).monospacedDigit() }
             case .done(_, let note):
                 Text(note ?? "Done").font(.caption).foregroundStyle(.secondary)
             case .failed(let error):
@@ -195,6 +208,14 @@ struct RowView: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    static func progress(_ value: Double) -> String {
+        switch value {
+        case 0: "Starting…"
+        case 1...: "Finishing…"  // joining or converting
+        default: value.formatted(.percent.precision(.fractionLength(0)))
+        }
     }
 }
 
@@ -277,6 +298,7 @@ struct SettingsView: View {
     let engineVersion: String?
     let close: () -> Void
     @AppStorage("quality") private var quality = 1080
+    @AppStorage("addedFormats") private var added = ""
     @AppStorage("folder") private var folder = ""
     @AppStorage("login") private var login = ""
     @State private var opensAtLogin = SMAppService.mainApp.status == .enabled
@@ -294,6 +316,16 @@ struct SettingsView: View {
             row("Quality") {
                 Picker("Quality", selection: $quality) {
                     ForEach([1080, 720, 480], id: \.self) { Text("\(String($0))p").tag($0) }
+                }
+            }
+            row("More formats") {
+                let names = Format.extras.filter(Format.shown(added: added).contains).map(\.name)
+                Menu(names.isEmpty ? "None" : names.joined(separator: ", ")) {
+                    ForEach(Format.extras, id: \.self) { format in
+                        Toggle(format.detail, isOn: Binding(
+                            get: { Format.shown(added: added).contains(format) },
+                            set: { added = Format.setting(format, on: $0, in: added) }))
+                    }
                 }
             }
             row("Save to") {
