@@ -72,4 +72,4 @@ EZ_LIVE=1 EZ_QJS="$PWD/build/qjs" swift test --filter LiveTests
 
 Download only videos you have the right to save. EzDownload is not connected to YouTube, TikTok, Instagram or Twitter/X.
 
-MIT license. Includes [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT) and, as a separate program, the unmodified [LAME 4.1](https://lame.sourceforge.io/) MP3 encoder (LGPL, [source](https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz)). yt-dlp is downloaded separately under its own license.
+MIT license. Includes [QuickJS-ng](https://github.com/quickjs-ng/quickjs) (MIT) and, as a separate program, the unmodified [LAME 4.1](https://lame.sourceforge.io/) MP3 encoder (LGPL, source attached to each [release](https://github.com/HaciyevAga/ezdownload/releases)). yt-dlp is downloaded separately under its own license.
