@@ -1,0 +1,204 @@
+import AVFoundation
+import Foundation
+import Synchronization
+import Testing
+@testable import EzDownload
+
+/// Stands in for yt-dlp: no network, and each test decides what a download does.
+private final class FakeEngine: Downloading {
+    typealias Work = @Sendable (_ link: VideoLink, _ options: Options, _ folder: URL, _ call: Int) async throws -> [SavedFile]
+    private struct Log { var installed: String?, calls: [Options] = [], checks = 0, running = 0, mostRunning = 0, folders: [URL] = [] }
+    private let log: Mutex<Log>, newest: String, work: Work
+
+    init(installed: String? = "2026.01.01", newest: String = "2026.01.01", work: @escaping Work) {
+        (self.newest, self.work) = (newest, work)
+        log = Mutex(Log(installed: installed))
+    }
+
+    var installedVersion: String? { log.withLock { $0.installed } }
+    var calls: [Options] { log.withLock { $0.calls } }
+    var checks: Int { log.withLock { $0.checks } }
+    var mostRunning: Int { log.withLock { $0.mostRunning } }
+    var folders: [URL] { log.withLock { $0.folders } }
+
+    func latest() async throws -> Release {
+        log.withLock { $0.checks += 1 }
+        return Release(version: newest, url: URL(filePath: "/"), sha256: "")
+    }
+
+    func install(_ release: Release, progress: @escaping @Sendable (Double) -> Void) async throws {
+        log.withLock { $0.installed = release.version }
+    }
+
+    func download(_ link: VideoLink, options: Options, into folder: URL, onLine: @escaping @Sendable (OutputLine) -> Void) async throws -> [SavedFile] {
+        let call = log.withLock { log in
+            log.calls.append(options); log.folders.append(folder); log.running += 1
+            log.mostRunning = max(log.mostRunning, log.running)
+            return log.calls.count
+        }
+        defer { log.withLock { $0.running -= 1 } }
+        return try await work(link, options, folder, call)
+    }
+}
+
+private func copy(_ fixture: String, into folder: URL, hasVideo: Bool = true) throws -> SavedFile {
+    let file = folder.appending(path: fixture)
+    try FileManager.default.copyItem(at: fixtures.appending(path: fixture), to: file)
+    return SavedFile(url: file, title: "Cat", id: "1", hasVideo: hasVideo)
+}
+
+private let first = "https://x.com/a/status/1", second = "https://x.com/a/status/2"
+
+@MainActor @Suite(.timeLimit(.minutes(1))) struct DownloadsTests {
+    private let defaults = UserDefaults(suiteName: "EzDownloadTests-\(UUID().uuidString)")!
+    private let target: URL
+
+    init() throws { target = try temporaryFolder() }
+
+    private func make(_ engine: FakeEngine) throws -> Downloads {
+        Downloads(engine: engine, defaults: defaults, downloadsFolder: target, workFolder: try temporaryFolder())
+    }
+
+    private func settle(_ downloads: Downloads) async throws {
+        while downloads.isBusy { try await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    private func savedNames() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: target.path).sorted() }
+
+    @Test func runsOneAfterTheOther() async throws {
+        let engine = FakeEngine { _, _, folder, _ in
+            try await Task.sleep(for: .milliseconds(30))
+            return [try copy("video.mp4", into: folder)]
+        }
+        let downloads = try make(engine)
+        #expect(downloads.add(first) == nil)
+        #expect(downloads.add(second) == nil)
+        try await settle(downloads)
+        #expect(engine.mostRunning == 1)
+        #expect(try savedNames() == ["Cat 2.mp4", "Cat.mp4"])
+        #expect(engine.folders.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    @Test func sameLinkTwiceIsOneDownload() async throws {
+        let downloads = try make(FakeEngine { _, _, folder, _ in [try copy("video.mp4", into: folder)] })
+        #expect(downloads.add(first) == nil)
+        #expect(downloads.add(first) != nil)
+        #expect(downloads.items.count == 1)
+        try await settle(downloads)
+    }
+
+    @Test(arguments: ["", "hello", "https://x.com/name"])
+    func explainsUnusableText(text: String) throws {
+        let downloads = try make(FakeEngine { _, _, _, _ in [] })
+        #expect(downloads.add(text) != nil)
+        #expect(downloads.items.isEmpty)
+    }
+
+    @Test func cancelRemovesTheRowAndItsFilesAndStartsTheNext() async throws {
+        let engine = FakeEngine { link, _, folder, _ in
+            let file = try copy("video.mp4", into: folder)
+            if link.url.absoluteString == first { try await Task.sleep(for: .seconds(30)) }
+            return [file]
+        }
+        let downloads = try make(engine)
+        _ = downloads.add(first)
+        _ = downloads.add(second)
+        while engine.calls.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        downloads.cancel(downloads.items[0].id)
+        #expect(downloads.items.count == 1)
+        try await settle(downloads)
+        #expect(downloads.items.map(\.link.url.absoluteString) == [second])
+        #expect(try savedNames() == ["Cat.mp4"])
+        #expect(engine.folders.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    @Test func videoAndSoundBecomeOneFile() async throws {
+        let downloads = try make(FakeEngine { _, _, folder, _ in
+            [try copy("video.mp4", into: folder), try copy("sound.m4a", into: folder, hasVideo: false)]
+        })
+        _ = downloads.add("https://youtu.be/abc")
+        try await settle(downloads)
+        #expect(try savedNames() == ["Cat.mp4"])
+        #expect(try await AVURLAsset(url: target.appending(path: "Cat.mp4")).loadTracks(withMediaType: .audio).count == 1)
+    }
+
+    @Test func silentYouTubeVideoIsSavedAsIs() async throws {
+        let downloads = try make(FakeEngine { _, _, folder, _ in [try copy("video.mp4", into: folder)] })
+        _ = downloads.add("https://youtu.be/abc")
+        try await settle(downloads)
+        #expect(downloads.items[0].state == .done([target.appending(path: "Cat.mp4")], note: nil))
+    }
+
+    @Test func missingFolderFallsBackToDownloadsAndSaysSo() async throws {
+        defaults.set("/Volumes/Unplugged/Videos", forKey: "folder")
+        let downloads = try make(FakeEngine { _, _, folder, _ in [try copy("video.mp4", into: folder)] })
+        _ = downloads.add(first)
+        try await settle(downloads)
+        #expect(try savedNames() == ["Cat.mp4"])
+        guard case .done(_, let note?) = downloads.items[0].state else { Issue.record("no note"); return }
+        #expect(note.contains("Videos"))
+    }
+
+    @Test func settingsApplyAndLoginOnlyOnRequest() async throws {
+        defaults.set(720, forKey: "quality")
+        defaults.set("firefox", forKey: "login")
+        let engine = FakeEngine { _, options, folder, _ in
+            guard options.login != nil else { throw DownloadError.needsLogin }
+            return [try copy("video.mp4", into: folder)]
+        }
+        let downloads = try make(engine)
+        _ = downloads.add(first)
+        try await settle(downloads)
+        #expect(downloads.items[0].state == .failed(.needsLogin))
+        downloads.retry(downloads.items[0].id, useLogin: true)
+        try await settle(downloads)
+        #expect(engine.calls == [Options(quality: 720), Options(quality: 720, login: .firefox)])
+        #expect(try savedNames() == ["Cat.mp4"])
+    }
+
+    @Test func blockedWithANewerEngineUpdatesAndRetriesOnce() async throws {
+        let engine = FakeEngine(newest: "2026.12.12") { _, _, _, _ in throw DownloadError.blocked }
+        let downloads = try make(engine)
+        _ = downloads.add(first)
+        try await settle(downloads)
+        #expect(engine.installedVersion == "2026.12.12")
+        #expect(engine.calls.count == 2)
+        #expect(downloads.items[0].state == .failed(.blocked))
+    }
+
+    @Test func aPostWithoutVideoDoesNotCauseARetry() async throws {
+        defaults.set(Date.now, forKey: "engineChecked")
+        let engine = FakeEngine(newest: "2026.12.12") { _, _, _, _ in throw DownloadError.noVideo }
+        let downloads = try make(engine)
+        _ = downloads.add(first)
+        try await settle(downloads)
+        #expect(engine.calls.count == 1)
+        #expect(engine.checks == 0)
+    }
+
+    @Test func looksForUpdatesAtMostOnceADay() async throws {
+        let engine = FakeEngine(newest: "2026.12.12") { _, _, folder, _ in [try copy("video.mp4", into: folder)] }
+        let downloads = try make(engine)
+        for link in [first, second] {
+            _ = downloads.add(link)
+            try await settle(downloads)
+        }
+        #expect(engine.checks == 1)
+        #expect(engine.installedVersion == "2026.12.12")
+        defaults.set(Date.now.addingTimeInterval(-25 * 3600), forKey: "engineChecked")
+        _ = downloads.add("https://x.com/a/status/3")
+        try await settle(downloads)
+        #expect(engine.checks == 2)
+    }
+
+    @Test func linksAddedBeforeTheEngineIsReadyWait() async throws {
+        let engine = FakeEngine(installed: nil) { _, _, folder, _ in [try copy("video.mp4", into: folder)] }
+        let downloads = try make(engine)
+        _ = downloads.add(first)
+        #expect(downloads.items[0].state == .waiting)
+        await downloads.start()
+        #expect(downloads.setup == .ready)
+        try await settle(downloads)
+        #expect(try savedNames() == ["Cat.mp4"])
+    }
+}
